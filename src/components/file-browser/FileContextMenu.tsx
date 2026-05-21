@@ -8,12 +8,12 @@ import {
   Trash2,
 } from "lucide-react";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import { useUIStore } from "@/stores/uiStore";
 import type { RcloneFile } from "@/lib/rclone/types";
 
@@ -35,63 +35,69 @@ export default function FileContextMenu({
   const openModal = useUIStore((s) => s.openModal);
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <div
-          onContextMenu={(e) => {
-            e.preventDefault();
-            // Radix doesn't expose programmatic open well — rely on its asChild + native rclick alternative below
-          }}
-        >
-          {children}
-        </div>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent>
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+      <ContextMenuContent>
         {!file.IsDir && (
-          <DropdownMenuItem
-            onClick={() => openModal("preview", { provider, path: fullPath, file })}
+          <ContextMenuItem
+            onSelect={() =>
+              openModal("preview", { provider, path: fullPath, file })
+            }
           >
             <Eye className="h-4 w-4" />
             Preview
-          </DropdownMenuItem>
+          </ContextMenuItem>
         )}
-        <DropdownMenuItem
-          onClick={() => openModal("rename", { provider, path: fullPath, file })}
+        <ContextMenuItem
+          onSelect={() =>
+            openModal("rename", { provider, path: fullPath, file })
+          }
         >
           <Edit3 className="h-4 w-4" />
           Rename
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          onClick={() => openModal("move", { provider, path: fullPath, file })}
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() =>
+            openModal("move", { provider, path: fullPath, file })
+          }
         >
           <FolderInput className="h-4 w-4" />
           Move to…
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          onClick={() => openModal("copy", { provider, path: fullPath, file })}
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() =>
+            openModal("copy", { provider, path: fullPath, file })
+          }
         >
           <Copy className="h-4 w-4" />
           Copy to…
-        </DropdownMenuItem>
+        </ContextMenuItem>
         {!file.IsDir && (
-          <DropdownMenuItem
-            onClick={() =>
-              openModal("upload", { mode: "download", provider, path: fullPath, file })
+          <ContextMenuItem
+            onSelect={() =>
+              openModal("upload", {
+                mode: "download",
+                provider,
+                path: fullPath,
+                file,
+              })
             }
           >
             <Download className="h-4 w-4" />
             Download
-          </DropdownMenuItem>
+          </ContextMenuItem>
         )}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          onClick={() => openModal("deleteConfirm", { provider, path: fullPath, file })}
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          onSelect={() =>
+            openModal("deleteConfirm", { provider, path: fullPath, file })
+          }
           className="text-destructive focus:text-destructive"
         >
           <Trash2 className="h-4 w-4" />
           Delete
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
