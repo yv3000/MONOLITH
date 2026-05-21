@@ -261,3 +261,45 @@ pub async fn stop_daemon(app: &AppHandle) -> Result<()> {
     }
     Ok(())
 }
+
+
+
+/// Quick TCP probe: returns true if something is listening on `addr`.
+async fn is_port_in_use(addr: &str) -> bool {
+    tokio::time::timeout(
+        Duration::from_millis(300),
+        tokio::net::TcpStream::connect(addr),
+    )
+    .await
+    .ok()
+    .and_then(|r| r.ok())
+    .is_some()
+}
+
+/// Best-effort: kill any `rclone` process (orphan from a prior dev session).
+/// We bundle our own rclone, so killing all `rclone.exe` is acceptable in this
+/// app — but wrap in a best-effort log; if it fails the next bind will too.
+fn kill_orphan_rclone() {
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = std::process::Command::new("taskkill");
+        cmd.args(["/F", "/IM", "rclone.exe"]);
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        match cmd.output() {
+            Ok(o) if o.status.success() => log::info!("killed orphan rclone.exe"),
+            Ok(o) => log::debug!(
+                "taskkill rclone.exe: {}",
+                String::from_utf8_lossy(&o.stderr)
+            ),
+            Err(e) => log::warn!("taskkill failed: {e}"),
+        }
+    }
+    #[cfg(unix)]
+    {
+        let _ = std::process::Command::new("pkill")
+            .args(["-9", "rclone"])
+            .output();
+    }
+}
