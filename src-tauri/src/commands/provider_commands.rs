@@ -1,4 +1,3 @@
-use crate::rclone::config::rclone_conf_path;
 use crate::rclone::daemon::{get_rclone_binary_path, RcloneRcAuth};
 use crate::rclone::rc_client::RcClient;
 use serde_json::{json, Value};
@@ -42,49 +41,76 @@ pub async fn get_provider_config(
         .map_err(|e| e.to_string())
 }
 
+/// Extract the token JSON from `rclone authorize` stdout. rclone prints:
+///
+/// ```text
+/// Paste the following into your remote machine --->
+/// {"access_token":"...","refresh_token":"...","expiry":"..."}
+/// <--- End paste
+/// ```
+fn parse_authorize_token(stdout: &str) -> Option<String> {
+    let start = stdout.find("--->")?;
+    let after = &stdout[start + 4..];
+    let end = after.find("<---")?;
+    Some(after[..end].trim().to_string())
+}
+
 /// Add an OAuth-based provider (Google Drive, Dropbox, OneDrive, Box, pCloud).
 ///
-/// rclone handles the full OAuth flow: it opens the system browser, runs a
-/// local callback server on `localhost:53682`, captures the token, and writes
-/// it to `rclone.conf`. We then `config/reload` so the running daemon sees it.
+/// Flow:
+/// 1. Spawn `rclone authorize <type>` — opens system browser, runs callback
+///    server on `127.0.0.1:53682`, prints the resulting token JSON to stdout.
+/// 2. Parse the token from stdout.
+/// 3. Register the remote in the running daemon via the RC `config/create`
+///    endpoint with `{type, token}`. Daemon picks up the remote immediately
+///    and persists it to `rclone.conf`.
 #[tauri::command]
 pub async fn add_provider_oauth(
     app: AppHandle,
     provider_type: String,
     remote_name: String,
 ) -> Result<Value, String> {
-    let config_path = rclone_conf_path(&app).map_err(|e| e.to_string())?;
     let binary = get_rclone_binary_path(&app).map_err(|e| e.to_string())?;
 
-    // Spawn rclone config create — opens browser for OAuth.
-    // Caller ensures provider_type is alphanumeric (sanitized in frontend).
-    let output = tokio::process::Command::new(&binary)
-        .args([
-            "config",
-            "create",
-            &remote_name,
-            &provider_type,
-            "--config",
-            config_path.to_str().unwrap_or(""),
-            "--non-interactive",
-            "--all",
-        ])
-        .output()
-        .await
-        .map_err(|e| e.to_string())?;
+    let mut cmd = tokio::process::Command::new(&binary);
+    cmd.args(["authorize", &provider_type]);
 
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).to_string());
+    // Hide the helper console window on Windows.
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    // Reload config in running daemon
+    let output = cmd
+        .output()
+        .await
+        .map_err(|e| format!("failed to spawn rclone authorize: {e}"))?;
+
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr).to_string();
+        return Err(format!("rclone authorize failed: {err}"));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let token = parse_authorize_token(&stdout).ok_or_else(|| {
+        format!(
+            "could not parse OAuth token from rclone output. Raw output:\n{stdout}"
+        )
+    })?;
+
+    // Register remote in the running daemon (also persists to rclone.conf).
     let client = get_client(&app)?;
-    client.config_reload().await.map_err(|e| e.to_string())?;
+    let resp = client
+        .config_create(&remote_name, &provider_type, json!({ "token": token }))
+        .await
+        .map_err(|e| e.to_string())?;
 
     Ok(json!({
         "success": true,
         "remote": remote_name,
-        "stdout": String::from_utf8_lossy(&output.stdout).to_string(),
+        "response": resp,
     }))
 }
 

@@ -10,7 +10,7 @@ pub fn run() {
     )
     .try_init();
 
-    let mut builder = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_http::init())
@@ -20,11 +20,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init());
 
-    // Updater only on desktop
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
-    }
+    // Updater plugin disabled — needs `plugins.updater` config in tauri.conf.json
+    // (endpoints + pubkey) before it can initialize. Re-enable when releases
+    // are published with `npm run tauri signer generate` keys + endpoint URL.
 
     builder
         .invoke_handler(tauri::generate_handler![

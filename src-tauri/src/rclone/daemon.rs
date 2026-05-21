@@ -220,9 +220,14 @@ pub async fn stop_daemon(app: &AppHandle) -> Result<()> {
             .await;
     }
 
-    // Kill the child process
-    let mut slot = process_slot().lock();
-    if let Some(mut child) = slot.take() {
+    // Take the child out of the mutex BEFORE any .await — parking_lot
+    // guards are not Send and Tauri runs commands on a multi-threaded runtime.
+    let child_opt = {
+        let mut slot = process_slot().lock();
+        slot.take()
+    };
+
+    if let Some(mut child) = child_opt {
         // Give it a brief moment to exit gracefully
         tokio::time::sleep(Duration::from_millis(300)).await;
         match child.try_wait() {

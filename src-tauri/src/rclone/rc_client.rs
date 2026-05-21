@@ -232,10 +232,4 @@ impl RcClient {
     pub async fn config_get(&self, name: &str) -> Result<Value> {
         self.call("config/get", serde_json::json!({"name": name})).await
     }
-
-    /// `config/reload` — reload config from disk.
-    pub async fn config_reload(&self) -> Result<()> {
-        self.call("config/reload", Value::Object(Default::default())).await?;
-        Ok(())
-    }
 }
