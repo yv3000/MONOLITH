@@ -100,10 +100,31 @@ fn ensure_executable(_path: &Path) -> Result<()> {
 /// Generates a random password each start, stores it in app state, and emits
 /// `rclone:auth` event so the frontend can talk directly to the RC API.
 pub async fn start_daemon(app: &AppHandle, config_path: &Path) -> Result<()> {
-    // If already running, no-op.
-    if process_slot().lock().is_some() {
-        log::warn!("rclone daemon already running, skipping start");
-        return Ok(());
+    // If a previous child handle is still in the slot but has actually exited
+    // (e.g. port conflict on prior run), clear it so we can respawn.
+    {
+        let mut slot = process_slot().lock();
+        if let Some(child) = slot.as_mut() {
+            match child.try_wait() {
+                Ok(None) => {
+                    log::warn!("rclone daemon already running, skipping start");
+                    return Ok(());
+                }
+                _ => {
+                    log::info!("clearing dead rclone process slot");
+                    let _ = slot.take();
+                }
+            }
+        }
+    }
+
+    // If port 5572 is still bound (orphan rclone from a previous tauri-dev
+    // session that was Ctrl+C'd), kill all rclone processes so we can rebind.
+    if is_port_in_use("127.0.0.1:5572").await {
+        log::warn!("port 5572 already bound, killing orphan rclone processes");
+        kill_orphan_rclone();
+        // Give the OS a moment to release the socket.
+        tokio::time::sleep(Duration::from_millis(500)).await;
     }
 
     let binary = get_rclone_binary_path(app)?;
