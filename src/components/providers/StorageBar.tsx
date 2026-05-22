@@ -1,4 +1,4 @@
-import { formatBytes, usageRatio } from "@/lib/utils/filesize";
+import { effectiveUsed, formatBytes, usageRatio } from "@/lib/utils/filesize";
 import type { AboutResponse } from "@/lib/rclone/types";
 import { cn } from "@/lib/utils";
 
@@ -24,7 +24,7 @@ export default function StorageBar({
     );
   }
   const total = about.total ?? 0;
-  const used = about.used ?? 0;
+  const used = effectiveUsed(about);
   const ratio = usageRatio(used, total);
   const pct = Math.round(ratio * 100);
 

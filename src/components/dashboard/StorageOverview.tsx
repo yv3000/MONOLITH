@@ -1,19 +1,20 @@
 import { useMemo } from "react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
 import { useProviderStore } from "@/stores/providerStore";
-import { formatBytes } from "@/lib/utils/filesize";
+import { effectiveUsed, formatBytes } from "@/lib/utils/filesize";
 
 export default function StorageOverview() {
   const providers = useProviderStore((s) => s.providers);
 
   const data = useMemo(() => {
     return providers
-      .filter((p) => p.about?.used != null && (p.about?.total ?? 0) > 0)
+      .filter((p) => p.about?.total != null && (p.about?.total ?? 0) > 0)
       .map((p) => ({
         name: p.displayName,
-        value: p.about?.used ?? 0,
+        value: effectiveUsed(p.about),
         color: p.color,
-      }));
+      }))
+      .filter((d) => d.value > 0);
   }, [providers]);
 
   const totalUsed = data.reduce((s, d) => s + d.value, 0);
