@@ -143,6 +143,21 @@ pub async fn start_daemon(app: &AppHandle, config_path: &Path) -> Result<()> {
         std::fs::write(config_path, "").ok();
     }
 
+    // Path for rclone's own log file (used to surface startup errors).
+    let log_path = config_path
+        .parent()
+        .map(|p| p.join("rclone.log"))
+        .ok_or_else(|| anyhow!("config path has no parent dir"))?;
+    // Truncate previous log so we only see this run's output.
+    let _ = std::fs::write(&log_path, "");
+
+    let config_str = config_path
+        .to_str()
+        .ok_or_else(|| anyhow!("non-utf8 config path"))?;
+    let log_str = log_path
+        .to_str()
+        .ok_or_else(|| anyhow!("non-utf8 log path"))?;
+
     let mut cmd = std::process::Command::new(&binary);
     cmd.args([
         "rcd",
@@ -154,22 +169,19 @@ pub async fn start_daemon(app: &AppHandle, config_path: &Path) -> Result<()> {
         &rc_password,
         "--rc-allow-origin",
         "*",
-        "--rc-web-gui=false",
-        "--rc-enable-metrics=false",
-        "--rc-serve",
         "--config",
-        config_path
-            .to_str()
-            .ok_or_else(|| anyhow!("non-utf8 config path"))?,
+        config_str,
+        "--log-file",
+        log_str,
+        "--log-level",
+        "INFO",
         "--transfers",
         "4",
         "--checkers",
         "8",
-        "--log-level",
-        "INFO",
     ])
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
 
     // On Windows, hide the console window of the spawned rclone child.
     #[cfg(target_os = "windows")]
@@ -184,8 +196,27 @@ pub async fn start_daemon(app: &AppHandle, config_path: &Path) -> Result<()> {
         .map_err(|e| anyhow!("failed to spawn rclone: {e}"))?;
     *process_slot().lock() = Some(child);
 
-    // Poll until ready
-    wait_for_daemon_ready(&rc_user, &rc_password).await?;
+    // Poll until ready; if it times out or rclone exited, surface its log.
+    if let Err(e) = wait_for_daemon_ready(&rc_user, &rc_password).await {
+        let log_tail = read_log_tail(&log_path, 30);
+        let exit_info = {
+            let mut slot = process_slot().lock();
+            if let Some(child) = slot.as_mut() {
+                child
+                    .try_wait()
+                    .ok()
+                    .flatten()
+                    .map(|s| format!("rclone exited with {s}"))
+                    .unwrap_or_else(|| "rclone still running".to_string())
+            } else {
+                "no child handle".to_string()
+            }
+        };
+        log::error!("rclone startup failed: {exit_info}\n--- rclone.log tail ---\n{log_tail}");
+        return Err(anyhow!(
+            "{e}\n{exit_info}\n--- rclone.log (last lines) ---\n{log_tail}"
+        ));
+    }
     log::info!("rclone daemon ready on 127.0.0.1:5572");
 
     let auth = RcloneRcAuth {
@@ -263,6 +294,17 @@ pub async fn stop_daemon(app: &AppHandle) -> Result<()> {
 }
 
 
+
+/// Read the last `n` lines of a file. Returns "(empty)" if missing/empty.
+fn read_log_tail(path: &Path, n: usize) -> String {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(s) if !s.is_empty() => s,
+        _ => return "(empty)".to_string(),
+    };
+    let lines: Vec<&str> = raw.lines().collect();
+    let start = lines.len().saturating_sub(n);
+    lines[start..].join("\n")
+}
 
 /// Quick TCP probe: returns true if something is listening on `addr`.
 async fn is_port_in_use(addr: &str) -> bool {
