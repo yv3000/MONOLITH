@@ -11,9 +11,9 @@ pub struct RcClient {
 }
 
 impl RcClient {
-    pub fn new(user: &str, password: &str) -> Self {
+    pub fn new(base_url: &str, user: &str, password: &str) -> Self {
         Self {
-            base_url: "http://127.0.0.1:5572".to_string(),
+            base_url: base_url.to_string(),
             user: user.to_string(),
             password: password.to_string(),
             client: reqwest::Client::builder()

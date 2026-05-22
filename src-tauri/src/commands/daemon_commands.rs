@@ -36,7 +36,7 @@ pub async fn get_daemon_status(app: AppHandle) -> Result<serde_json::Value, Stri
         Some(a) => a,
         None => return Ok(json!({"running": false})),
     };
-    let client = RcClient::new(&auth.user, &auth.password);
+    let client = RcClient::new(&auth.url, &auth.user, &auth.password);
     match client.version().await {
         Ok(version) => Ok(json!({
             "running": true,

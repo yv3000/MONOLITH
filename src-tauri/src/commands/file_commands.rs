@@ -7,7 +7,7 @@ fn get_client(app: &AppHandle) -> Result<RcClient, String> {
     let auth = app
         .try_state::<RcloneRcAuth>()
         .ok_or_else(|| "rclone daemon not running".to_string())?;
-    Ok(RcClient::new(&auth.user, &auth.password))
+    Ok(RcClient::new(&auth.url, &auth.user, &auth.password))
 }
 
 #[tauri::command]

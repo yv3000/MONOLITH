@@ -118,14 +118,16 @@ pub async fn start_daemon(app: &AppHandle, config_path: &Path) -> Result<()> {
         }
     }
 
-    // If port 5572 is still bound (orphan rclone from a previous tauri-dev
-    // session that was Ctrl+C'd), kill all rclone processes so we can rebind.
-    if is_port_in_use("127.0.0.1:5572").await {
-        log::warn!("port 5572 already bound, killing orphan rclone processes");
-        kill_orphan_rclone();
-        // Give the OS a moment to release the socket.
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
+    // Pick a free port dynamically. Asks the OS for any available port, then
+    // releases it; rclone will rebind microseconds later. Avoids stale
+    // TIME_WAIT / orphan processes locking a fixed port across dev sessions.
+    let port: u16 = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")
+            .map_err(|e| anyhow!("failed to find a free port: {e}"))?;
+        listener.local_addr()?.port()
+    };
+    let rc_addr = format!("127.0.0.1:{port}");
+    log::info!("rclone will bind {rc_addr}");
 
     let binary = get_rclone_binary_path(app)?;
     log::info!("starting rclone daemon: {:?}", binary);
@@ -162,7 +164,7 @@ pub async fn start_daemon(app: &AppHandle, config_path: &Path) -> Result<()> {
     cmd.args([
         "rcd",
         "--rc-addr",
-        "127.0.0.1:5572",
+        &rc_addr,
         "--rc-user",
         &rc_user,
         "--rc-pass",
@@ -197,7 +199,7 @@ pub async fn start_daemon(app: &AppHandle, config_path: &Path) -> Result<()> {
     *process_slot().lock() = Some(child);
 
     // Poll until ready; if it times out or rclone exited, surface its log.
-    if let Err(e) = wait_for_daemon_ready(&rc_user, &rc_password).await {
+    if let Err(e) = wait_for_daemon_ready(port, &rc_user, &rc_password).await {
         let log_tail = read_log_tail(&log_path, 30);
         let exit_info = {
             let mut slot = process_slot().lock();
@@ -217,10 +219,10 @@ pub async fn start_daemon(app: &AppHandle, config_path: &Path) -> Result<()> {
             "{e}\n{exit_info}\n--- rclone.log (last lines) ---\n{log_tail}"
         ));
     }
-    log::info!("rclone daemon ready on 127.0.0.1:5572");
+    log::info!("rclone daemon ready on {rc_addr}");
 
     let auth = RcloneRcAuth {
-        url: "http://127.0.0.1:5572".to_string(),
+        url: format!("http://{rc_addr}"),
         user: rc_user,
         password: rc_password,
     };
@@ -234,15 +236,16 @@ pub async fn start_daemon(app: &AppHandle, config_path: &Path) -> Result<()> {
     Ok(())
 }
 
-async fn wait_for_daemon_ready(user: &str, password: &str) -> Result<()> {
+async fn wait_for_daemon_ready(port: u16, user: &str, password: &str) -> Result<()> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(2))
         .build()?;
+    let url = format!("http://127.0.0.1:{port}/rc/noop");
     let max_attempts = 50; // 50 * 200ms = 10s
     for attempt in 0..max_attempts {
         tokio::time::sleep(Duration::from_millis(200)).await;
         let resp = client
-            .post("http://127.0.0.1:5572/rc/noop")
+            .post(&url)
             .basic_auth(user, Some(password))
             .json(&serde_json::json!({}))
             .send()
