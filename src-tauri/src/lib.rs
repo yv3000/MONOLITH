@@ -80,8 +80,12 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {
+                // Spawn (not block_on): this handler can run on a Tokio runtime
+                // worker thread, and block_on there deadlocks the multi-threaded
+                // runtime. The daemon is stopped best-effort; the OS reaps the
+                // child even if the window finishes closing first.
                 let app = window.app_handle().clone();
-                tauri::async_runtime::block_on(async move {
+                tauri::async_runtime::spawn(async move {
                     let _ = rclone::daemon::stop_daemon(&app).await;
                 });
             }

@@ -51,7 +51,9 @@ impl RcClient {
         Ok(body)
     }
 
-    /// `rc/listremotes` → vec of remote names (without trailing colon).
+    /// `config/listremotes` → vec of remote names (without trailing colon).
+    /// Verified against rclone v1.74.1: `rc/listremotes` returns 404; the
+    /// correct endpoint is `config/listremotes`.
     pub async fn list_remotes(&self) -> Result<Vec<String>> {
         let resp = self.call("config/listremotes", Value::Object(Default::default())).await?;
         let remotes = resp["remotes"]
@@ -231,5 +233,13 @@ impl RcClient {
     /// `config/get` — get a remote's config.
     pub async fn config_get(&self, name: &str) -> Result<Value> {
         self.call("config/get", serde_json::json!({"name": name})).await
+    }
+
+    /// `config/reload` — reload config from disk into the running daemon so new
+    /// or deleted remotes take effect without a restart.
+    pub async fn config_reload(&self) -> Result<()> {
+        self.call("config/reload", Value::Object(Default::default()))
+            .await?;
+        Ok(())
     }
 }

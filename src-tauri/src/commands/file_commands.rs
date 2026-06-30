@@ -10,6 +10,16 @@ fn get_client(app: &AppHandle) -> Result<RcClient, String> {
     Ok(RcClient::new(&auth.url, &auth.user, &auth.password))
 }
 
+/// Ensure a configured-remote fs ends with exactly one `:` (rclone requires it,
+/// e.g. `gdrive:`). The frontend passes bare provider names like `gdrive`.
+fn ensure_remote_fs(name: &str) -> String {
+    if name.ends_with(':') {
+        name.to_string()
+    } else {
+        format!("{name}:")
+    }
+}
+
 #[tauri::command]
 pub async fn list_files(
     app: AppHandle,
@@ -120,11 +130,15 @@ pub async fn upload_file(
 ) -> Result<i64, String> {
     let client = get_client(&app)?;
     let p = std::path::Path::new(&local_path);
+    // rclone's local backend takes the *directory* as the fs and the file name
+    // as the remote. Verified against rclone v1.74.1: `srcFs=local:<dir>` returns
+    // HTTP 500, whereas a plain (forward-slashed) directory path succeeds.
     let parent = p
         .parent()
         .and_then(|x| x.to_str())
+        .filter(|s| !s.is_empty())
         .unwrap_or(".")
-        .to_string();
+        .replace('\\', "/");
     let filename = p
         .file_name()
         .and_then(|x| x.to_str())
@@ -138,12 +152,7 @@ pub async fn upload_file(
     };
 
     client
-        .copy_file(
-            &format!("local:{}", parent),
-            &filename,
-            &dst_fs,
-            &dst_full,
-        )
+        .copy_file(&parent, &filename, &ensure_remote_fs(&dst_fs), &dst_full)
         .await
         .map_err(|e| e.to_string())
 }
@@ -161,13 +170,11 @@ pub async fn download_file(
         .and_then(|n| n.to_str())
         .unwrap_or("file")
         .to_string();
+    // Local destination fs = plain (forward-slashed) directory path; the file
+    // name is the remote. Source is a configured remote → ensure trailing colon.
+    let local_fs = local_dir.replace('\\', "/");
     client
-        .copy_file(
-            &src_fs,
-            &src_remote,
-            &format!("local:{}", local_dir),
-            &filename,
-        )
+        .copy_file(&ensure_remote_fs(&src_fs), &src_remote, &local_fs, &filename)
         .await
         .map_err(|e| e.to_string())
 }

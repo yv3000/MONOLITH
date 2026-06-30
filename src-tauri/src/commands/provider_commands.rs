@@ -26,6 +26,11 @@ pub async fn remove_provider(
         .config_delete(&remote_name)
         .await
         .map_err(|e| e.to_string())?;
+
+    // Reload config so the running daemon drops the remote from its in-memory
+    // view immediately (otherwise it lingers in config/listremotes until restart).
+    let _ = client.config_reload().await;
+
     Ok(true)
 }
 
@@ -41,29 +46,55 @@ pub async fn get_provider_config(
         .map_err(|e| e.to_string())
 }
 
-/// Extract the token JSON from `rclone authorize` stdout. rclone prints:
+/// Extract the token JSON emitted by `rclone authorize`. rclone prints a block
+/// like:
 ///
 /// ```text
 /// Paste the following into your remote machine --->
 /// {"access_token":"...","refresh_token":"...","expiry":"..."}
-/// <--- End paste
+/// <---End paste
 /// ```
-fn parse_authorize_token(stdout: &str) -> Option<String> {
-    let start = stdout.find("--->")?;
-    let after = &stdout[start + 4..];
-    let end = after.find("<---")?;
-    Some(after[..end].trim().to_string())
+///
+/// The wording around the arrows changed across versions (`<--- End paste` vs
+/// `<---End paste`) and newer versions print to STDERR, so callers must pass
+/// combined stdout+stderr. We first try to slice between the `--->`/`<---`
+/// arrows, then fall back to grabbing the outermost `{...}` JSON object.
+fn parse_authorize_token(combined: &str) -> Option<String> {
+    if let Some(start) = combined.find("--->") {
+        let after = &combined[start + 4..];
+        if let Some(end) = after.find("<---") {
+            let candidate = after[..end].trim();
+            if candidate.starts_with('{') && candidate.ends_with('}') {
+                return Some(candidate.to_string());
+            }
+            // Arrows present but the slice wasn't clean JSON — scan the
+            // post-arrow region for the outermost brace pair.
+            if let (Some(js), Some(je)) = (after.find('{'), after.rfind('}')) {
+                if js <= je {
+                    return Some(after[js..=je].trim().to_string());
+                }
+            }
+        }
+    }
+    // No arrows at all — grab the outermost JSON object anywhere in the output.
+    let js = combined.find('{')?;
+    let je = combined.rfind('}')?;
+    if js <= je {
+        Some(combined[js..=je].trim().to_string())
+    } else {
+        None
+    }
 }
 
 /// Add an OAuth-based provider (Google Drive, Dropbox, OneDrive, Box, pCloud).
 ///
 /// Flow:
-/// 1. Spawn `rclone authorize <type>` — opens system browser, runs callback
-///    server on `127.0.0.1:53682`, prints the resulting token JSON to stdout.
-/// 2. Parse the token from stdout.
-/// 3. Register the remote in the running daemon via the RC `config/create`
-///    endpoint with `{type, token}`. Daemon picks up the remote immediately
-///    and persists it to `rclone.conf`.
+/// 1. Spawn `rclone authorize <type>` — opens the system browser, runs a local
+///    callback server, and prints the resulting token JSON (stdout *or* stderr
+///    depending on the rclone version).
+/// 2. Parse the token from combined stdout+stderr.
+/// 3. Register the remote via `config/create` with `{type, token}`, then
+///    `config/reload` so the daemon serves it immediately.
 #[tauri::command]
 pub async fn add_provider_oauth(
     app: AppHandle,
@@ -75,7 +106,8 @@ pub async fn add_provider_oauth(
     let mut cmd = tokio::process::Command::new(&binary);
     cmd.args(["authorize", &provider_type]);
 
-    // Hide the helper console window on Windows.
+    // Hide the helper console window on Windows. (tokio's Command exposes
+    // `creation_flags` directly, so no trait import is needed here.)
     #[cfg(target_os = "windows")]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -87,15 +119,20 @@ pub async fn add_provider_oauth(
         .await
         .map_err(|e| format!("failed to spawn rclone authorize: {e}"))?;
 
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let combined = format!("{stdout}\n{stderr}");
+
     if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr).to_string();
-        return Err(format!("rclone authorize failed: {err}"));
+        return Err(format!(
+            "rclone authorize failed ({}).\nstdout:\n{stdout}\nstderr:\n{stderr}",
+            output.status
+        ));
     }
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let token = parse_authorize_token(&stdout).ok_or_else(|| {
+    let token = parse_authorize_token(&combined).ok_or_else(|| {
         format!(
-            "could not parse OAuth token from rclone output. Raw output:\n{stdout}"
+            "could not parse OAuth token from rclone output.\nstdout:\n{stdout}\nstderr:\n{stderr}"
         )
     })?;
 
@@ -105,6 +142,9 @@ pub async fn add_provider_oauth(
         .config_create(&remote_name, &provider_type, json!({ "token": token }))
         .await
         .map_err(|e| e.to_string())?;
+
+    // Hot-reload so the daemon serves the new remote without a restart.
+    let _ = client.config_reload().await;
 
     Ok(json!({
         "success": true,
