@@ -2,7 +2,7 @@
 
 A unified multi-cloud storage manager for the desktop. One window, every cloud.
 
-NimbusHer wraps [`rclone`](https://rclone.org) (MIT) with a beautiful Tauri v2 + React 19 GUI. Connect Google Drive, Dropbox, OneDrive, S3, B2, R2, Box, Mega, FTP, SFTP, WebDAV, and 60+ more — browse, upload, download, and move files across them with cross-cloud drag-and-drop.
+NimbusHer wraps [`rclone`](https://rclone.org) (MIT) with a Tauri v2 + React 19 GUI. Connect Google Drive, Dropbox, OneDrive, S3, B2, R2, Box, Mega, FTP, SFTP, WebDAV, and 60+ more — browse, upload, download, and move files across them with cross-cloud drag-and-drop.
 
 - **Zero server costs.** Everything runs on your machine.
 - **Your data, your machine.** Tokens stored locally in `rclone.conf`.
@@ -12,15 +12,33 @@ NimbusHer wraps [`rclone`](https://rclone.org) (MIT) with a beautiful Tauri v2 +
 
 ## Features
 
-- Bundled `rclone` binary; auto-starts a local RC API daemon (`rclone rcd`) on launch
-- Connect any of the 70+ rclone backends (OAuth flow handled automatically)
-- File manager with list + grid views, virtual scrolling for 10k+ files
-- Cross-cloud move/copy via drag-and-drop (drop to a folder = move; Alt-drop = copy)
-- Floating job panel with live progress (bytes / speed / ETA)
+- Bundled `rclone` binary; auto-starts a local RC API daemon (`rclone rcd`) on a **random free port** at launch (with a fresh per-session password)
+- Connect any of the 70+ rclone backends — OAuth handled automatically; key/secret backends via a guided form
+- File manager with list + grid views and virtual scrolling for 10k+ files
+- **Drag-and-drop:**
+  - Drop OS files onto a cloud to upload (real file paths via Tauri's `onDragDropEvent`)
+  - Drag files between folders/clouds — **same cloud = move (Alt = copy)**, **cross-cloud = copy (Alt = move)** — with a live cursor badge showing the action
+- Upload via file picker; **download via a native save dialog**
+- **Global search** across every connected cloud — `Ctrl/Cmd+K` command palette
+- Floating job panel with live progress — bytes, speed, ETA, and an **indeterminate bar** while rclone scans
+- **Desktop notification** when a transfer finishes
 - Storage dashboard with combined donut chart + per-cloud usage bars
-- Inline preview for images / PDF / text / code
-- Smart upload routing rules (size / extension / name based) — UI scaffolded, engine WIP
-- Native title bar, keyboard shortcuts (`Mod+B` toggle sidebar, `Esc` close modal)
+- Inline preview for images / PDF / text / code (streamed over the local RC API with `--rc-serve`)
+- **Light / dark / system theme**, persisted across restarts
+- Smart upload **routing rules** (size / extension / name / folder) — create & manage in Settings *(the auto-apply routing engine is the next step; rules are stored and editable today)*
+- Native title bar; keyboard shortcuts (`Mod+B` sidebar, `Ctrl/Cmd+K` search, `Esc` close)
+
+---
+
+## Supported clouds
+
+Any backend rclone supports works. NimbusHer ships first-class connect UI for:
+
+| OAuth (browser sign-in) | Key / secret / password |
+|-------------------------|--------------------------|
+| Google Drive, Dropbox, OneDrive, Box, pCloud | Amazon S3, Backblaze B2, Cloudflare R2, Azure Blob, Google Cloud Storage, MEGA, FTP, SFTP, WebDAV |
+
+…plus 60+ more via rclone (just pick the closest type). See <https://rclone.org/overview/> for the full list.
 
 ---
 
@@ -52,7 +70,7 @@ npm install
 
 ### 3. Download the bundled rclone binary
 
-NimbusHer ships rclone inside the app bundle. Download the binary for your dev platform from <https://rclone.org/downloads/> (v1.72.1 or newer) and place it under `src-tauri/binaries/` with the **exact** filename for your target triple:
+NimbusHer ships rclone inside the app bundle. Download the binary for your dev platform from <https://rclone.org/downloads/> (**v1.72.1 or newer — tested with v1.74.x**) and place it under `src-tauri/binaries/` with the **exact** filename for your target triple:
 
 | Platform | Filename |
 |----------|----------|
@@ -100,7 +118,7 @@ npm run tauri:dev
 ```
 
 The first launch:
-1. Spawns `rclone rcd` on `127.0.0.1:5572` with a fresh random RC API password
+1. Spawns `rclone rcd` on `127.0.0.1:<random-free-port>` with a fresh random RC API password, and `--rc-serve` enabled (so file previews can stream)
 2. Emits the auth credentials to the frontend via the `rclone:auth` Tauri event
 3. Drops you on the Dashboard. Click **Connect cloud** to add your first remote.
 
@@ -110,7 +128,13 @@ The first launch:
 npm run tauri:build
 ```
 
-Output:
+To compile the optimized binary without producing an installer (no WiX/bundler needed):
+
+```bash
+npm run tauri build -- --no-bundle
+```
+
+Bundled output:
 
 | Platform | Artifact |
 |----------|----------|
@@ -128,7 +152,7 @@ Output:
 │                                                              │
 │   ┌──────────────────┐         ┌──────────────────────────┐  │
 │   │   Rust backend   │ spawn   │    rclone rcd (child)    │  │
-│   │   (src-tauri/)   │────────▶│  127.0.0.1:5572 + auth   │  │
+│   │   (src-tauri/)   │────────▶│ 127.0.0.1:<rand> + auth  │  │
 │   └────────┬─────────┘         └──────────────┬───────────┘  │
 │            │ Tauri commands                   │              │
 │            │ + events                         │ direct HTTP  │
@@ -154,7 +178,7 @@ Key files:
 | Zustand stores | `src/stores/` |
 | Routes | `src/routes/` |
 
-The frontend talks to the rclone RC API directly over `localhost:5572` for low latency on file listings and progress polling. Provider OAuth and process lifecycle are handled in Rust.
+The frontend talks to the rclone RC API directly over `localhost:<port>` (read from the `rclone:auth` event — the port is never hard-coded) for low latency on file listings and progress polling. Provider OAuth and process lifecycle are handled in Rust.
 
 ---
 
@@ -166,7 +190,7 @@ The frontend talks to the rclone RC API directly over `localhost:5572` for low l
 | macOS | `~/Library/Application Support/app.nimbusher/rclone.conf` |
 | Linux | `~/.local/share/app.nimbusher/rclone.conf` (`$XDG_DATA_HOME`) |
 
-App settings live next to it as `settings.json`.
+App settings live next to it as `settings.json`. The rclone daemon log is `rclone.log` in the same directory.
 
 ---
 
@@ -174,11 +198,11 @@ App settings live next to it as `settings.json`.
 
 ### OAuth providers (Drive, Dropbox, OneDrive, Box, pCloud)
 
-Click **+ Add cloud** in the sidebar → pick provider → give it a name → click **Connect**. rclone opens your browser, you authorize, the token is written to `rclone.conf`, and the daemon hot-reloads.
+Click **+ Add cloud** in the sidebar → pick provider → give it a name → click **Connect**. rclone opens your browser, you authorize, the token is written to `rclone.conf`, and the daemon hot-reloads (`config/reload`).
 
 ### Key-based providers (S3, B2, R2, Azure, GCS, FTP, SFTP, WebDAV, MEGA)
 
-Same flow, but the modal will prompt for backend-specific credentials. Values are sent only to the local rclone daemon; nothing leaves your machine.
+Same flow, but the modal prompts for backend-specific credentials. Values are sent only to the local rclone daemon; nothing leaves your machine.
 
 ---
 
@@ -187,11 +211,12 @@ Same flow, but the modal will prompt for backend-specific credentials. Values ar
 | Combo | Action |
 |-------|--------|
 | `Mod+B` | Toggle sidebar |
-| `Esc` | Close modal |
+| `Ctrl/Cmd+K` | Global search (all clouds) |
+| `Esc` | Close modal / palette |
 | Double-click | Open folder / preview file |
 | `Ctrl/Cmd+click` | Multi-select |
-| Drag + drop | Move (cross-cloud) |
-| `Alt`+drag + drop | Copy (cross-cloud) |
+| Drag to a folder (same cloud) | Move (hold `Alt` to copy) |
+| Drag to another cloud | Copy (hold `Alt` to move) |
 
 ---
 
@@ -199,7 +224,7 @@ Same flow, but the modal will prompt for backend-specific credentials. Values ar
 
 ```bash
 npm run dev            # Vite only (no Tauri shell)
-npm run build          # tsc --noEmit + vite build
+npm run build          # tsc -b + vite build
 npm run preview        # serve built /dist
 npm run tauri:dev      # full desktop app, hot-reload
 npm run tauri:build    # production installer
