@@ -168,7 +168,9 @@ impl RcClient {
         Ok(())
     }
 
-    /// `operations/about` — storage stats for a remote.
+    /// `operations/about` — storage stats for a remote. (Storage stats are
+    /// currently fetched frontend-side via the RC API; kept for client parity.)
+    #[allow(dead_code)]
     pub async fn about(&self, fs: &str) -> Result<Value> {
         self.call("operations/about", serde_json::json!({"fs": fs})).await
     }

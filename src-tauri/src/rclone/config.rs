@@ -1,3 +1,11 @@
+//! rclone.conf path resolution + direct on-disk read/write helpers.
+//!
+//! Reserved utilities. The app currently creates/edits remotes through the
+//! rclone RC API (`config/create`, `config/delete`, `config/reload`), so these
+//! direct-file helpers aren't wired into a command yet; `allow(dead_code)`
+//! keeps the module warning-free until a direct-edit feature needs them.
+#![allow(dead_code)]
+
 use anyhow::Result;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
