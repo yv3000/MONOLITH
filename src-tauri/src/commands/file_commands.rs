@@ -163,13 +163,20 @@ pub async fn download_file(
     src_fs: String,
     src_remote: String,
     local_dir: String,
+    dst_name: Option<String>,
 ) -> Result<i64, String> {
     let client = get_client(&app)?;
-    let filename = std::path::Path::new(&src_remote)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("file")
-        .to_string();
+    // Prefer the name the user picked in the save dialog; otherwise reuse the
+    // source file name.
+    let filename = dst_name
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            std::path::Path::new(&src_remote)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "file".to_string());
     // Local destination fs = plain (forward-slashed) directory path; the file
     // name is the remote. Source is a configured remote → ensure trailing colon.
     let local_fs = local_dir.replace('\\', "/");

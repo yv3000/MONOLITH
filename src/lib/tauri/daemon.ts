@@ -39,7 +39,7 @@ export function getRcloneAuth(): Promise<RcloneAuth | null> {
 export function addProviderOAuth(
   providerType: string,
   remoteName: string,
-): Promise<{ success: boolean; remote: string; stdout: string }> {
+): Promise<{ success: boolean; remote: string; response?: unknown }> {
   return invoke("add_provider_oauth", { providerType, remoteName });
 }
 
@@ -71,13 +71,19 @@ export function uploadFile(
   return invoke("upload_file", { localPath, dstFs, dstRemote });
 }
 
-/** Download a remote file to a local directory. Returns jobid. */
+/**
+ * Download a remote file into a local directory. Returns jobid.
+ *
+ * `dstName` (optional) overrides the saved file name — used by the save dialog
+ * so the file lands with the name the user chose.
+ */
 export function downloadFile(
   srcFs: string,
   srcRemote: string,
   localDir: string,
+  dstName?: string,
 ): Promise<number> {
-  return invoke("download_file", { srcFs, srcRemote, localDir });
+  return invoke("download_file", { srcFs, srcRemote, localDir, dstName });
 }
 
 /** Persist app settings (free-form JSON). */

@@ -134,6 +134,13 @@ export async function listRemotes(): Promise<string[]> {
   return (resp.remotes ?? []).map((r) => r.replace(/:$/, ""));
 }
 
+/** Get a remote's raw config (includes the backend `type`) via config/get. */
+export async function getRemoteConfig(
+  name: string,
+): Promise<Record<string, string>> {
+  return rcloneClient.call<Record<string, string>>("config/get", { name });
+}
+
 /** Get job status by jobid. */
 export async function getJobStatus(jobId: number): Promise<RcloneJobStatus> {
   return rcloneClient.call<RcloneJobStatus>("job/status", { jobid: jobId });

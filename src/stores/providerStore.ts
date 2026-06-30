@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { getAbout, listRemotes } from "@/lib/rclone/operations";
+import { getAbout, getRemoteConfig, listRemotes } from "@/lib/rclone/operations";
 import { providerColor } from "@/lib/utils/colors";
 import type { CloudProvider } from "@/types/provider";
 
@@ -50,31 +50,42 @@ export const useProviderStore = create<ProviderState>()(
           const remotes = await listRemotes();
           const existing = get().providers;
 
-          // Note: rclone RC doesn't return backend type in listremotes.
-          // For now we treat the remote name as a hint; user can rename later.
-          // Real type lookup happens via config/get when needed.
-          const providers: CloudProvider[] = remotes.map((remote) => {
-            const prev = existing.find((p) => p.id === remote);
-            // Heuristic: if remote name matches a known type, use that meta
-            const knownType = Object.keys(PROVIDER_META).find((t) =>
-              remote.includes(t),
-            );
-            const type = prev?.type ?? knownType ?? remote;
-            const meta = PROVIDER_META[type] ?? {
-              name: remote,
-              icon: "cloud",
-              auth: "keys" as const,
-            };
-            return {
-              id: remote,
-              displayName: prev?.displayName ?? meta.name,
-              type,
-              color: prev?.color ?? providerColor(type),
-              icon: prev?.icon ?? meta.icon,
-              about: prev?.about,
-              lastFetched: prev?.lastFetched,
-            };
-          });
+          // rclone's listremotes doesn't include the backend type, and the
+          // remote *name* is user-chosen (e.g. "personal-cloud"), so a name
+          // heuristic mislabels remotes. Resolve the real type via config/get
+          // for each remote, falling back to the heuristic only on failure.
+          const providers: CloudProvider[] = await Promise.all(
+            remotes.map(async (remote) => {
+              const prev = existing.find((p) => p.id === remote);
+
+              let type = prev?.type ?? remote;
+              try {
+                const config = await getRemoteConfig(remote);
+                if (config?.type) type = config.type;
+              } catch {
+                type =
+                  prev?.type ??
+                  Object.keys(PROVIDER_META).find((t) => remote.includes(t)) ??
+                  remote;
+              }
+
+              const meta = PROVIDER_META[type] ?? {
+                name: remote,
+                icon: "cloud",
+                auth: "keys" as const,
+              };
+
+              return {
+                id: remote,
+                displayName: prev?.displayName ?? meta.name,
+                type,
+                color: prev?.color ?? providerColor(type),
+                icon: prev?.icon ?? meta.icon,
+                about: prev?.about,
+                lastFetched: prev?.lastFetched,
+              };
+            }),
+          );
 
           set({ providers, loading: false });
         } catch (e) {
@@ -121,14 +132,14 @@ export const useProviderStore = create<ProviderState>()(
     }),
     {
       name: "nimbusher-providers",
-      // Only persist user-customized fields; refetch fresh `about` on launch
+      // Persist only stable, user-facing fields. `about`/`lastFetched`/`error`
+      // are volatile (and `about` may be large) — strip them cleanly via
+      // destructuring rather than setting `undefined`, then refetch on launch.
       partialize: (state) => ({
-        providers: state.providers.map((p) => ({
-          ...p,
-          about: undefined,
-          lastFetched: undefined,
-          error: undefined,
-        })),
+        providers: state.providers.map(
+          // eslint-disable-next-line @typescript-eslint/no-unused-vars
+          ({ about: _about, lastFetched: _lf, error: _err, ...rest }) => rest,
+        ),
       }),
     },
   ),
