@@ -29,6 +29,19 @@
   }
 }
 
+@keyframes indeterminate-bar {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(400%);
+  }
+}
+
+.animate-indeterminate-bar {
+  animation: indeterminate-bar 1.3s ease-in-out infinite;
+}
+
 .animate-fade-in {
   animation: fade-in 0.18s ease-out;
 }

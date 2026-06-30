@@ -24,6 +24,7 @@ export default function AppShell({ children }: AppShellProps) {
 
       <StatusBar />
       <JobPanel />
+      <DragBadge />
     </div>
   );
 }

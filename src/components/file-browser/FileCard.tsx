@@ -23,6 +23,7 @@ export default function FileCard({ file, provider, currentPath }: FileCardProps)
   const selectFile = useFileStore((s) => s.selectFile);
   const openModal = useUIStore((s) => s.openModal);
   const { onDragStart, onDragEnd, onDrop } = useDragDrop();
+  const hover = useDragStore((s) => s.hover);
 
   const fullPath = joinPath(currentPath, file.Name);
   const selected = selectedFiles.has(fullPath);
@@ -37,10 +38,12 @@ export default function FileCard({ file, provider, currentPath }: FileCardProps)
   };
 
   const handleDragOver = (e: DragEvent) => {
-    if (file.IsDir) {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = e.altKey ? "copy" : "move";
-    }
+    if (!file.IsDir) return;
+    e.preventDefault();
+    const src = useDragStore.getState().drag?.sourceProvider;
+    const move = resolveIsMove(src === provider, e.altKey);
+    e.dataTransfer.dropEffect = move ? "move" : "copy";
+    hover(provider, e.altKey, e.clientX, e.clientY);
   };
 
   return (

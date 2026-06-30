@@ -91,17 +91,22 @@ export default function JobItem({ job, variant = "compact" }: JobItemProps) {
 
       {job.status === "running" && (
         <>
-          <Progress value={job.progress} className="h-1.5" />
+          {job.progress === -1 ? (
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+              <div className="h-full w-1/3 rounded-full bg-primary animate-indeterminate-bar" />
+            </div>
+          ) : (
+            <Progress value={job.progress} className="h-1.5" />
+          )}
           <div className="flex justify-between mt-1">
             <span className="text-xs text-muted-foreground">
               {job.bytesTransferred ? formatBytes(job.bytesTransferred) : "0 B"}
               {job.totalBytes ? ` / ${formatBytes(job.totalBytes)}` : ""}
-              {" · "}
-              {job.progress}%
+              {job.progress >= 0 ? ` · ${job.progress}%` : " · scanning…"}
             </span>
             <span className="text-xs text-muted-foreground">
               {job.speed ? formatSpeed(job.speed) : ""}
-              {job.eta ? ` · ${formatEta(job.eta)}` : ""}
+              {job.eta != null && job.eta > 0 ? ` · ${formatEta(job.eta)}` : ""}
             </span>
           </div>
         </>

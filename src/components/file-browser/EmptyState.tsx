@@ -7,7 +7,10 @@ interface EmptyStateProps {
   message?: string;
 }
 
-const COPY: Record<EmptyStateProps["type"], { title: string; subtitle: string; icon: React.ComponentType<{ className?: string }> }> = {
+const COPY: Record<
+  EmptyStateProps["type"],
+  { title: string; subtitle: string; icon: React.ComponentType<{ className?: string }> }
+> = {
   "no-clouds": {
     title: "No clouds connected",
     subtitle: "Connect your first cloud storage to get started.",
@@ -35,7 +38,57 @@ const COPY: Record<EmptyStateProps["type"], { title: string; subtitle: string; i
   },
 };
 
+const POPULAR_CLOUDS = [
+  "Google Drive",
+  "Dropbox",
+  "OneDrive",
+  "Amazon S3",
+  "Backblaze B2",
+  "Cloudflare R2",
+];
+
+/** FEATURE 6: first-run onboarding when no remotes are configured. */
+function Onboarding() {
+  return (
+    <div className="flex-1 flex flex-col items-center justify-center text-center p-12">
+      <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-primary/15 to-primary/5 flex items-center justify-center mb-5 border border-border">
+        <Cloud className="h-10 w-10 text-primary" />
+      </div>
+      <h2 className="text-2xl font-semibold tracking-tight">
+        Welcome to NimbusHer
+      </h2>
+      <p className="text-sm text-muted-foreground mt-2 max-w-sm">
+        One window for every cloud. Connect your first cloud to browse, upload,
+        download, and move files across providers.
+      </p>
+
+      <AddProviderModal>
+        <Button size="lg" className="mt-6">
+          <Cloud className="h-4 w-4" />
+          Connect a cloud
+        </Button>
+      </AddProviderModal>
+
+      <div className="mt-8 flex flex-wrap items-center justify-center gap-2 max-w-md">
+        {POPULAR_CLOUDS.map((name) => (
+          <span
+            key={name}
+            className="text-xs px-2.5 py-1 rounded-full border border-border bg-muted/40 text-muted-foreground"
+          >
+            {name}
+          </span>
+        ))}
+        <span className="text-xs px-2.5 py-1 text-muted-foreground">
+          and 65+ more
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export default function EmptyState({ type, message }: EmptyStateProps) {
+  if (type === "no-clouds") return <Onboarding />;
+
   const { title, subtitle, icon: Icon } = COPY[type];
   return (
     <div className="flex-1 flex flex-col items-center justify-center text-center p-12">
@@ -46,11 +99,6 @@ export default function EmptyState({ type, message }: EmptyStateProps) {
       <p className="text-sm text-muted-foreground max-w-xs">
         {message ?? subtitle}
       </p>
-      {type === "no-clouds" && (
-        <AddProviderModal>
-          <Button className="mt-4">Connect a cloud</Button>
-        </AddProviderModal>
-      )}
     </div>
   );
 }

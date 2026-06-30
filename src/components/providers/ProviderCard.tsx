@@ -31,6 +31,8 @@ export default function ProviderCard({
   const location = useLocation();
   const refreshAbout = useProviderStore((s) => s.refreshAbout);
   const openModal = useUIStore((s) => s.openModal);
+  const { onDrop } = useDragDrop();
+  const hover = useDragStore((s) => s.hover);
 
   useEffect(() => {
     if (!provider.about) {
@@ -49,6 +51,15 @@ export default function ProviderCard({
             ? "bg-accent"
             : "hover:bg-accent/50",
         )}
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes("application/x-nimbusher")) return;
+          e.preventDefault();
+          hover(provider.id, e.altKey, e.clientX, e.clientY);
+        }}
+        onDrop={(e) => {
+          if (!e.dataTransfer.types.includes("application/x-nimbusher")) return;
+          void onDrop({ provider: provider.id, path: "" }, e);
+        }}
         onClick={() => navigate(`/files/${provider.id}`)}
       >
         <ProviderIcon
