@@ -1,6 +1,7 @@
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { copyFile, moveFile } from "@/lib/rclone/operations";
 import { useJobStore } from "@/stores/jobStore";
+import { useDragStore, resolveIsMove } from "@/stores/dragStore";
 import { joinPath } from "@/lib/utils/path";
 
 export interface DragPayload {
@@ -12,26 +13,35 @@ export interface DragPayload {
 }
 
 /**
- * Cross-cloud drag/drop coordination. The dragged item carries provider+path,
- * drop target invokes copy/move via RC API and registers the resulting jobid.
+ * Cross-cloud drag/drop coordination. The dragged item carries provider+path
+ * (both in a shared store and the dataTransfer), and the drop target invokes
+ * copy/move via the RC API, registering the resulting jobid.
+ *
+ * Move vs copy is resolved by {@link resolveIsMove}: same-provider defaults to
+ * MOVE (Alt = copy); cross-provider defaults to COPY (Alt = move).
  */
 export function useDragDrop() {
-  const [dragging, setDragging] = useState<DragPayload | null>(null);
   const addJob = useJobStore((s) => s.addJob);
+  const begin = useDragStore((s) => s.begin);
+  const end = useDragStore((s) => s.end);
 
   const onDragStart = useCallback(
     (payload: DragPayload, e: React.DragEvent) => {
-      setDragging(payload);
+      begin({
+        sourceProvider: payload.provider,
+        path: payload.path,
+        isDir: payload.isDir,
+      });
       e.dataTransfer.effectAllowed = "copyMove";
       e.dataTransfer.setData(
         "application/x-nimbusher",
         JSON.stringify(payload),
       );
     },
-    [],
+    [begin],
   );
 
-  const onDragEnd = useCallback(() => setDragging(null), []);
+  const onDragEnd = useCallback(() => end(), [end]);
 
   const onDrop = useCallback(
     async (
@@ -39,8 +49,17 @@ export function useDragDrop() {
       e: React.DragEvent,
     ): Promise<number | null> => {
       e.preventDefault();
-      let payload: DragPayload | null = dragging;
-      if (!payload) {
+
+      // Prefer the shared store; fall back to the dataTransfer payload.
+      let payload: DragPayload | null = null;
+      const stored = useDragStore.getState().drag;
+      if (stored) {
+        payload = {
+          provider: stored.sourceProvider,
+          path: stored.path,
+          isDir: stored.isDir,
+        };
+      } else {
         try {
           payload = JSON.parse(
             e.dataTransfer.getData("application/x-nimbusher"),
@@ -55,9 +74,12 @@ export function useDragDrop() {
       const dstRemote = joinPath(target.path, filename);
       const sameProvider = payload.provider === target.provider;
       const samePath = sameProvider && dstRemote === payload.path;
-      if (samePath) return null;
+      if (samePath) {
+        end();
+        return null;
+      }
 
-      const isMove = e.altKey === false && sameProvider;
+      const isMove = resolveIsMove(sameProvider, e.altKey);
       const fn = isMove ? moveFile : copyFile;
 
       try {
@@ -82,11 +104,11 @@ export function useDragDrop() {
         console.error("drop transfer failed:", err);
         return null;
       } finally {
-        setDragging(null);
+        end();
       }
     },
-    [dragging, addJob],
+    [addJob, end],
   );
 
-  return { dragging, onDragStart, onDragEnd, onDrop };
+  return { onDragStart, onDragEnd, onDrop };
 }

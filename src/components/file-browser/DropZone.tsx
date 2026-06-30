@@ -1,6 +1,8 @@
-import { type ReactNode, useCallback, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Upload } from "lucide-react";
 import { useDragDrop } from "@/hooks/useDragDrop";
+import { useDragStore } from "@/stores/dragStore";
 import { useFileStore } from "@/stores/fileStore";
 import { useJobStore } from "@/stores/jobStore";
 import { uploadFile } from "@/lib/tauri/daemon";
@@ -14,80 +16,94 @@ interface DropZoneProps {
 }
 
 /**
- * Wraps children with a drag-over overlay and routes:
- * - Cross-cloud drops (via useDragDrop)
- * - External file drops (via Tauri upload_file invoke)
+ * Wraps the file area and handles two kinds of drops:
+ *  1. Internal cross-cloud transfers (HTML5 drag carrying `application/x-nimbusher`).
+ *  2. OS file uploads — Tauri v2's webview doesn't expose local paths on the
+ *     standard `File` object, so we use `onDragDropEvent`, which carries real
+ *     filesystem paths, and pipe them through the `upload_file` command.
  */
 export default function DropZone({ provider, path, children }: DropZoneProps) {
   const [over, setOver] = useState(false);
+  const [osOver, setOsOver] = useState(false);
   const { onDrop } = useDragDrop();
+  const hover = useDragStore((s) => s.hover);
   const refresh = useFileStore((s) => s.refresh);
   const addJob = useJobStore((s) => s.addJob);
   const { toast } = useToast();
 
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    setOver(true);
-  }, []);
+  useEffect(() => {
+    const win = getCurrentWindow();
+    const unlistenPromise = win.onDragDropEvent(async (event) => {
+      const p = event.payload;
+      if (p.type === "enter" || p.type === "over") {
+        setOsOver(true);
+      } else if (p.type === "leave") {
+        setOsOver(false);
+      } else if (p.type === "drop") {
+        setOsOver(false);
+        const paths = p.paths ?? [];
+        if (paths.length === 0) return;
+        let started = 0;
+        for (const localPath of paths) {
+          try {
+            const jobid = await uploadFile(localPath, provider, path);
+            addJob({
+              id: jobid,
+              type: "upload",
+              srcPath: localPath,
+              dstPath: path,
+              dstProvider: provider,
+              status: "running",
+              progress: 0,
+            });
+            started += 1;
+          } catch (err) {
+            toast({
+              variant: "destructive",
+              title: "Upload failed",
+              description: String(err),
+            });
+          }
+        }
+        if (started > 0) {
+          toast({
+            title: `Uploading ${started} file${started !== 1 ? "s" : ""} to ${provider}`,
+          });
+          await refresh();
+        }
+      }
+    });
+    return () => {
+      void unlistenPromise.then((fn) => fn());
+    };
+  }, [provider, path, addJob, refresh, toast]);
+
+  // Internal cross-cloud drag (carries our custom MIME type). OS file drags do
+  // not, and are handled by onDragDropEvent above.
+  const handleDragOver = useCallback(
+    (e: React.DragEvent) => {
+      if (!e.dataTransfer.types.includes("application/x-nimbusher")) return;
+      e.preventDefault();
+      setOver(true);
+      hover(provider, e.altKey, e.clientX, e.clientY);
+    },
+    [provider, hover],
+  );
 
   const handleDragLeave = useCallback(() => setOver(false), []);
 
   const handleDrop = useCallback(
     async (e: React.DragEvent) => {
+      if (!e.dataTransfer.types.includes("application/x-nimbusher")) return;
       e.preventDefault();
       setOver(false);
-
-      // 1) Internal cross-cloud transfer
-      if (e.dataTransfer.types.includes("application/x-nimbusher")) {
-        await onDrop({ provider, path }, e);
-        await refresh();
-        return;
-      }
-
-      // 2) External file uploads
-      const files = Array.from(e.dataTransfer.files);
-      if (files.length === 0) return;
-
-      // Tauri exposes file paths through __webkit_dropped_files in dev,
-      // but the standard `File` object lacks the local path. We use the
-      // experimental `path` field if present (Tauri patches webkit).
-      // Fallback: notify user to use the upload button.
-      const localPaths: string[] = files
-        .map((f) => (f as File & { path?: string }).path)
-        .filter((p): p is string => Boolean(p));
-
-      if (localPaths.length === 0) {
-        toast({
-          variant: "destructive",
-          title: "Upload not supported via drop here",
-          description: "Use the Upload button instead.",
-        });
-        return;
-      }
-
-      for (const lp of localPaths) {
-        try {
-          const jobid = await uploadFile(lp, provider, path);
-          addJob({
-            id: jobid,
-            type: "upload",
-            srcPath: lp,
-            dstPath: path,
-            dstProvider: provider,
-            status: "running",
-            progress: 0,
-          });
-        } catch (err) {
-          toast({
-            variant: "destructive",
-            title: "Upload failed",
-            description: String(err),
-          });
-        }
-      }
+      await onDrop({ provider, path }, e);
+      await refresh();
     },
-    [onDrop, provider, path, refresh, addJob, toast],
+    [onDrop, provider, path, refresh],
   );
+
+  const showOverlay = over || osOver;
 
   return (
     <div
@@ -97,7 +113,7 @@ export default function DropZone({ provider, path, children }: DropZoneProps) {
       className="relative flex-1 flex flex-col"
     >
       {children}
-      {over && (
+      {showOverlay && (
         <div
           className={cn(
             "absolute inset-0 z-30 flex items-center justify-center pointer-events-none",
