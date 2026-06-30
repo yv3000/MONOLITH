@@ -4,6 +4,7 @@ import { formatBytes } from "@/lib/utils/filesize";
 import { useFileStore } from "@/stores/fileStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useDragDrop } from "@/hooks/useDragDrop";
+import { useDragStore, resolveIsMove } from "@/stores/dragStore";
 import { joinPath } from "@/lib/utils/path";
 import type { RcloneFile } from "@/lib/rclone/types";
 import { cn } from "@/lib/utils";

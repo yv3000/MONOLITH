@@ -10,6 +10,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { useProviderStore } from "@/stores/providerStore";
 import { useUIStore } from "@/stores/uiStore";
+import { useDragDrop } from "@/hooks/useDragDrop";
+import { useDragStore } from "@/stores/dragStore";
 import { cn } from "@/lib/utils";
 import type { CloudProvider } from "@/types/provider";
 import ProviderIcon from "./ProviderIcon";

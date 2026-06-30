@@ -1,5 +1,6 @@
 import { type ReactNode } from "react";
 import JobPanel from "@/components/jobs/JobPanel";
+import DragBadge from "@/components/file-browser/DragBadge";
 import Sidebar from "./Sidebar";
 import StatusBar from "./StatusBar";
 import TitleBar from "./TitleBar";
