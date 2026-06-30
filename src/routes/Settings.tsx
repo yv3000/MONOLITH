@@ -1,12 +1,29 @@
 import { useEffect, useState } from "react";
-import { Loader2, Trash2 } from "lucide-react";
+import { Loader2, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Separator } from "@/components/ui/separator";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useProviderStore } from "@/stores/providerStore";
 import { useRcloneStore } from "@/stores/rcloneStore";
 import { getRcloneVersion } from "@/lib/tauri/daemon";
+import type { RuleConditionType } from "@/types/settings";
+import { cn } from "@/lib/utils";
+
+const CONDITION_LABELS: Record<RuleConditionType, string> = {
+  extension: "Extension is",
+  size_gt: "Size > (MB)",
+  size_lt: "Size < (MB)",
+  name_contains: "Name contains",
+  folder: "Folder is",
+};
+
+const CONDITION_OPTIONS = Object.keys(CONDITION_LABELS) as RuleConditionType[];
+
+const THEMES: Array<{ id: "light" | "dark" | "system"; label: string }> = [
+  { id: "light", label: "Light" },
+  { id: "dark", label: "Dark" },
+  { id: "system", label: "System" },
+];
 
 export default function Settings() {
   const settings = useSettingsStore();
@@ -14,12 +31,47 @@ export default function Settings() {
   const auth = useRcloneStore((s) => s.auth);
   const [rcloneVersion, setRcloneVersion] = useState<string | null>(null);
 
+  // Routing-rule inline form state
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const [condType, setCondType] = useState<RuleConditionType>("extension");
+  const [condValue, setCondValue] = useState("");
+  const [target, setTarget] = useState("");
+
   useEffect(() => {
     void settings.load();
     void getRcloneVersion()
       .then(setRcloneVersion)
       .catch(() => setRcloneVersion("unknown"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const startAdding = () => {
+    setName("");
+    setCondType("extension");
+    setCondValue("");
+    setTarget(providers[0]?.id ?? "");
+    setAdding(true);
+  };
+
+  const submitRule = async () => {
+    if (!name.trim() || !condValue.trim() || !target) return;
+    const isSize = condType === "size_gt" || condType === "size_lt";
+    await settings.addRule({
+      name: name.trim(),
+      condition: {
+        type: condType,
+        value: isSize ? Number(condValue) : condValue.trim(),
+      },
+      targetProvider: target,
+      priority: settings.routingRules.length,
+      enabled: true,
+    });
+    setAdding(false);
+  };
+
+  const inputCls =
+    "h-9 rounded-md border border-input bg-background px-2 text-sm outline-none focus:ring-2 focus:ring-ring";
 
   return (
     <div className="space-y-6 max-w-3xl mx-auto">
@@ -29,6 +81,30 @@ export default function Settings() {
           App preferences and routing rules
         </p>
       </header>
+
+      {/* Appearance / theme — BUG 15 */}
+      <section className="rounded-lg border border-border bg-card p-4 space-y-3">
+        <h2 className="text-sm font-semibold">Appearance</h2>
+        <div className="flex items-center justify-between">
+          <span className="text-sm">Theme</span>
+          <div className="inline-flex rounded-md border border-border p-0.5">
+            {THEMES.map((t) => (
+              <button
+                key={t.id}
+                onClick={() => void settings.update({ theme: t.id })}
+                className={cn(
+                  "px-3 py-1 text-xs rounded transition-colors",
+                  settings.theme === t.id
+                    ? "bg-accent text-accent-foreground font-medium"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
 
       <section className="rounded-lg border border-border bg-card p-4 space-y-3">
         <h2 className="text-sm font-semibold">Behavior</h2>
@@ -65,41 +141,166 @@ export default function Settings() {
         </label>
       </section>
 
+      {/* Smart upload routing — BUG 12 */}
       <section className="rounded-lg border border-border bg-card p-4 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold">Smart upload routing</h2>
-          <Button size="sm" variant="outline" disabled>
-            + Add rule (coming soon)
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={startAdding}
+            disabled={adding || providers.length === 0}
+          >
+            <Plus className="h-4 w-4" />
+            Add rule
           </Button>
         </div>
         <p className="text-xs text-muted-foreground">
-          Automatically route uploads to specific clouds by file size, extension, or name.
+          Define rules that suggest a target cloud for uploads by file size,
+          extension, name, or folder. Higher rules win ties.
         </p>
-        {settings.routingRules.length === 0 ? (
-          <p className="text-sm text-muted-foreground py-3 text-center">
-            No rules yet
+
+        {providers.length === 0 && (
+          <p className="text-xs text-muted-foreground py-2">
+            Connect a cloud first to create routing rules.
           </p>
+        )}
+
+        {adding && (
+          <div className="rounded-md border border-border p-3 space-y-3 bg-muted/30">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <label className="text-xs text-muted-foreground">Rule name</label>
+                <Input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Big videos to B2"
+                  className="h-9"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs text-muted-foreground">
+                  Target cloud
+                </label>
+                <select
+                  value={target}
+                  onChange={(e) => setTarget(e.target.value)}
+                  className={cn(inputCls, "w-full")}
+                >
+                  {providers.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.displayName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs text-muted-foreground">Condition</label>
+                <select
+                  value={condType}
+                  onChange={(e) =>
+                    setCondType(e.target.value as RuleConditionType)
+                  }
+                  className={cn(inputCls, "w-full")}
+                >
+                  {CONDITION_OPTIONS.map((c) => (
+                    <option key={c} value={c}>
+                      {CONDITION_LABELS[c]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs text-muted-foreground">Value</label>
+                <Input
+                  value={condValue}
+                  onChange={(e) => setCondValue(e.target.value)}
+                  type={
+                    condType === "size_gt" || condType === "size_lt"
+                      ? "number"
+                      : "text"
+                  }
+                  placeholder={
+                    condType === "extension"
+                      ? "mp4"
+                      : condType === "name_contains"
+                        ? "invoice"
+                        : condType === "folder"
+                          ? "Backups"
+                          : "100"
+                  }
+                  className="h-9"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setAdding(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => void submitRule()}
+                disabled={!name.trim() || !condValue.trim() || !target}
+              >
+                Save rule
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {settings.routingRules.length === 0 ? (
+          !adding && (
+            <p className="text-sm text-muted-foreground py-3 text-center">
+              No rules yet
+            </p>
+          )
         ) : (
           <div className="space-y-1">
-            {settings.routingRules.map((r) => (
-              <div
-                key={r.id}
-                className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-accent/50"
-              >
-                <span className="flex-1 text-sm">{r.name}</span>
-                <span className="text-xs text-muted-foreground">
-                  → {r.targetProvider}
-                </span>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="h-6 w-6"
-                  onClick={() => void settings.removeRule(r.id)}
+            {settings.routingRules.map((r) => {
+              const targetName =
+                providers.find((p) => p.id === r.targetProvider)?.displayName ??
+                r.targetProvider;
+              return (
+                <div
+                  key={r.id}
+                  className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-accent/50"
                 >
-                  <Trash2 className="h-3 w-3" />
-                </Button>
-              </div>
-            ))}
+                  <input
+                    type="checkbox"
+                    checked={r.enabled}
+                    onChange={() => void settings.toggleRule(r.id)}
+                    className="h-4 w-4"
+                    title="Enable / disable rule"
+                  />
+                  <span
+                    className={cn(
+                      "flex-1 text-sm",
+                      !r.enabled && "text-muted-foreground line-through",
+                    )}
+                  >
+                    {r.name}
+                    <span className="text-xs text-muted-foreground ml-2">
+                      ({CONDITION_LABELS[r.condition.type]} {String(r.condition.value)})
+                    </span>
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    → {targetName}
+                  </span>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-6 w-6"
+                    onClick={() => void settings.removeRule(r.id)}
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </Button>
+                </div>
+              );
+            })}
           </div>
         )}
       </section>
@@ -111,7 +312,8 @@ export default function Settings() {
             <strong>NimbusHer</strong> v1.0.0
           </p>
           <p>
-            <strong>rclone:</strong> {rcloneVersion ?? <Loader2 className="inline h-3 w-3 animate-spin" />}
+            <strong>rclone:</strong>{" "}
+            {rcloneVersion ?? <Loader2 className="inline h-3 w-3 animate-spin" />}
           </p>
           <p>
             <strong>RC API:</strong>{" "}
