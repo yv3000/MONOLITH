@@ -169,5 +169,10 @@ pub async fn add_provider_keys(
         .config_create(&remote_name, &provider_type, parameters)
         .await
         .map_err(|e| e.to_string())?;
+
+    // Hot-reload so the running daemon serves the new remote immediately
+    // without requiring an app restart (same as add_provider_oauth).
+    let _ = client.config_reload().await;
+
     Ok(resp)
 }
