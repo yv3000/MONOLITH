@@ -1,6 +1,12 @@
 {
   "compilerOptions": {
     "composite": true,
+    // Emit build artifacts outside the repo root. `composite` forces emit
+    // (noEmit is rejected with TS6310 on a referenced project), and emitting
+    // in place produced a vite.config.js that silently shadowed
+    // vite.config.ts — Vite resolves .js first.
+    "outDir": "./node_modules/.tmp/tsconfig.node",
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.node.tsbuildinfo",
     "skipLibCheck": true,
     "module": "ESNext",
     "moduleResolution": "bundler",

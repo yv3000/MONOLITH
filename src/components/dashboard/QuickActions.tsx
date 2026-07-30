@@ -1,14 +1,7 @@
 import { Cloud, FolderPlus, Upload, ArrowRightLeft } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { Button } from "@/components/ui/button";
 import AddProviderModal from "@/components/providers/AddProviderModal";
 import { useUIStore } from "@/stores/uiStore";
-
-const QUICK_ACTIONS = [
-  { id: "upload", icon: Upload, label: "Upload files" },
-  { id: "newFolder", icon: FolderPlus, label: "New folder" },
-  { id: "transfer", icon: ArrowRightLeft, label: "Move between clouds" },
-] as const;
 
 export default function QuickActions() {
   const navigate = useNavigate();
