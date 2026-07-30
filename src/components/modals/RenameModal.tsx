@@ -14,7 +14,7 @@ import { useFileStore } from "@/stores/fileStore";
 import { useJobStore } from "@/stores/jobStore";
 import { useToast } from "@/components/ui/use-toast";
 import { moveFile } from "@/lib/rclone/operations";
-import { dirname, basename, joinPath } from "@/lib/utils/path";
+import { dirname, joinPath } from "@/lib/utils/path";
 import type { RcloneFile } from "@/lib/rclone/types";
 
 interface Payload {
