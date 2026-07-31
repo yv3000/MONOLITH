@@ -2,34 +2,37 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { getAbout, getRemoteConfig, listRemotes } from "@/lib/rclone/operations";
 import { providerColor } from "@/lib/utils/colors";
+import { providerTypeFromConfig } from "@/lib/rclone/types";
 import type { CloudProvider } from "@/types/provider";
 
-/** Friendly metadata per rclone backend type. */
 export const PROVIDER_META: Record<
   string,
   { name: string; icon: string; auth: "oauth" | "keys" | "password" | "url" }
 > = {
-  drive:              { name: "Google Drive",       icon: "cloud",         auth: "oauth" },
-  dropbox:            { name: "Dropbox",            icon: "package",       auth: "oauth" },
-  onedrive:           { name: "OneDrive",           icon: "cloud-snow",    auth: "oauth" },
-  s3:                 { name: "Amazon S3",          icon: "database",      auth: "keys" },
-  b2:                 { name: "Backblaze B2",       icon: "database",      auth: "keys" },
-  box:                { name: "Box",                icon: "box",           auth: "oauth" },
-  mega:               { name: "MEGA",               icon: "lock",          auth: "password" },
-  pcloud:             { name: "pCloud",             icon: "cloud",         auth: "oauth" },
-  ftp:                { name: "FTP Server",         icon: "server",        auth: "password" },
-  sftp:               { name: "SFTP Server",        icon: "terminal",      auth: "password" },
-  webdav:             { name: "WebDAV",             icon: "globe",         auth: "url" },
-  r2:                 { name: "Cloudflare R2",      icon: "cloud",         auth: "keys" },
-  azureblob:          { name: "Azure Blob",         icon: "cloud",         auth: "keys" },
-  googlecloudstorage: { name: "Google Cloud Storage", icon: "cloud",       auth: "keys" },
+  drive: { name: "Google Drive", icon: "cloud", auth: "oauth" },
+  dropbox: { name: "Dropbox", icon: "package", auth: "oauth" },
+  onedrive: { name: "OneDrive", icon: "cloud-snow", auth: "oauth" },
+  s3: { name: "Amazon S3", icon: "database", auth: "keys" },
+  b2: { name: "Backblaze B2", icon: "database", auth: "keys" },
+  box: { name: "Box", icon: "box", auth: "oauth" },
+  mega: { name: "MEGA", icon: "lock", auth: "password" },
+  pcloud: { name: "pCloud", icon: "cloud", auth: "oauth" },
+  ftp: { name: "FTP Server", icon: "server", auth: "password" },
+  sftp: { name: "SFTP Server", icon: "terminal", auth: "password" },
+  webdav: { name: "WebDAV", icon: "globe", auth: "url" },
+  r2: { name: "Cloudflare R2", icon: "cloud", auth: "keys" },
+  azureblob: { name: "Azure Blob", icon: "cloud", auth: "keys" },
+  googlecloudstorage: {
+    name: "Google Cloud Storage",
+    icon: "cloud",
+    auth: "keys",
+  },
 };
 
 interface ProviderState {
   providers: CloudProvider[];
   loading: boolean;
   error: string | null;
-
   fetchProviders: () => Promise<void>;
   refreshAbout: (providerId: string) => Promise<void>;
   refreshAllAbout: () => Promise<void>;
@@ -49,47 +52,40 @@ export const useProviderStore = create<ProviderState>()(
         try {
           const remotes = await listRemotes();
           const existing = get().providers;
-
-          // rclone's listremotes doesn't include the backend type, and the
-          // remote *name* is user-chosen (e.g. "personal-cloud"), so a name
-          // heuristic mislabels remotes. Resolve the real type via config/get
-          // for each remote, falling back to the heuristic only on failure.
-          const providers: CloudProvider[] = await Promise.all(
-            remotes.map(async (remote) => {
-              const prev = existing.find((p) => p.id === remote);
-
-              let type = prev?.type ?? remote;
+          const providers = await Promise.all(
+            remotes.map(async (remote): Promise<CloudProvider> => {
+              const previous = existing.find((provider) => provider.id === remote);
+              let type = previous?.type ?? remote;
               try {
                 const config = await getRemoteConfig(remote);
-                if (config?.type) type = config.type;
+                type = providerTypeFromConfig(config) || type;
               } catch {
                 type =
-                  prev?.type ??
-                  Object.keys(PROVIDER_META).find((t) => remote.includes(t)) ??
+                  previous?.type ??
+                  Object.keys(PROVIDER_META).find((candidate) =>
+                    remote.includes(candidate),
+                  ) ??
                   remote;
               }
-
               const meta = PROVIDER_META[type] ?? {
                 name: remote,
                 icon: "cloud",
                 auth: "keys" as const,
               };
-
               return {
                 id: remote,
-                displayName: prev?.displayName ?? meta.name,
+                displayName: previous?.displayName ?? remote,
                 type,
-                color: prev?.color ?? providerColor(type),
-                icon: prev?.icon ?? meta.icon,
-                about: prev?.about,
-                lastFetched: prev?.lastFetched,
+                color: providerColor(type),
+                icon: meta.icon,
+                about: previous?.about,
+                lastFetched: previous?.lastFetched,
               };
             }),
           );
-
           set({ providers, loading: false });
-        } catch (e) {
-          set({ error: String(e), loading: false });
+        } catch (error) {
+          set({ error: String(error), loading: false });
         }
       },
 
@@ -97,48 +93,50 @@ export const useProviderStore = create<ProviderState>()(
         try {
           const about = await getAbout(providerId);
           set((state) => ({
-            providers: state.providers.map((p) =>
-              p.id === providerId
-                ? { ...p, about, lastFetched: Date.now(), error: undefined }
-                : p,
+            providers: state.providers.map((provider) =>
+              provider.id === providerId
+                ? { ...provider, about, lastFetched: Date.now(), error: undefined }
+                : provider,
             ),
           }));
-        } catch (e) {
+        } catch (error) {
           set((state) => ({
-            providers: state.providers.map((p) =>
-              p.id === providerId ? { ...p, error: String(e) } : p,
+            providers: state.providers.map((provider) =>
+              provider.id === providerId
+                ? { ...provider, error: String(error) }
+                : provider,
             ),
           }));
-          console.warn(`failed to get about for ${providerId}:`, e);
+          console.warn(`failed to get about for ${providerId}:`, error);
         }
       },
 
       refreshAllAbout: async () => {
         const { providers, refreshAbout } = get();
-        await Promise.allSettled(providers.map((p) => refreshAbout(p.id)));
+        await Promise.allSettled(
+          providers.map((provider) => refreshAbout(provider.id)),
+        );
       },
 
       removeProviderLocal: (id) =>
         set((state) => ({
-          providers: state.providers.filter((p) => p.id !== id),
+          providers: state.providers.filter((provider) => provider.id !== id),
         })),
 
       updateProvider: (id, updates) =>
         set((state) => ({
-          providers: state.providers.map((p) =>
-            p.id === id ? { ...p, ...updates } : p,
+          providers: state.providers.map((provider) =>
+            provider.id === id ? { ...provider, ...updates } : provider,
           ),
         })),
     }),
     {
-      name: "nimbusher-providers",
-      // Persist only stable, user-facing fields. `about`/`lastFetched`/`error`
-      // are volatile (and `about` may be large) — strip them cleanly via
-      // destructuring rather than setting `undefined`, then refetch on launch.
+      name: "monolith-providers",
       partialize: (state) => ({
         providers: state.providers.map(
           // eslint-disable-next-line @typescript-eslint/no-unused-vars
-          ({ about: _about, lastFetched: _lf, error: _err, ...rest }) => rest,
+          ({ about: _about, lastFetched: _lastFetched, error: _error, ...stable }) =>
+            stable,
         ),
       }),
     },

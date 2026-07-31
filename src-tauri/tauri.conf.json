@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "NimbusHer",
+  "productName": "MONOLITH",
   "version": "1.0.0",
-  "identifier": "app.nimbusher",
+  "identifier": "app.monolith",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "NimbusHer",
+        "title": "MONOLITH",
         "width": 1200,
         "height": 760,
         "minWidth": 900,
@@ -25,7 +25,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' ipc: http://ipc.localhost; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' http://127.0.0.1:* http://localhost:* ipc: http://ipc.localhost; img-src 'self' blob: data: asset: http://asset.localhost; font-src 'self' data:"
+      "csp": "default-src 'self' ipc: http://ipc.localhost; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' http://127.0.0.1:* http://localhost:* ipc: http://ipc.localhost; img-src 'self' blob: data: asset: http://asset.localhost; object-src 'self' blob:; font-src 'self' data:"
     }
   },
   "bundle": {
@@ -43,6 +43,6 @@
     },
     "category": "Productivity",
     "shortDescription": "Unified multi-cloud storage manager",
-    "longDescription": "NimbusHer is a desktop app that unifies all your cloud storage (Google Drive, Dropbox, OneDrive, S3, B2, and 65+ more) into one beautiful file manager, powered by rclone."
+    "longDescription": "MONOLITH is a desktop app that unifies all your cloud storage (Google Drive, Dropbox, OneDrive, S3, B2, and 65+ more) into one file manager, powered by rclone."
   }
 }

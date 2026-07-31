@@ -1,4 +1,8 @@
-import { type DragEvent, type MouseEvent } from "react";
+import {
+  type DragEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import { useNavigate } from "react-router-dom";
 import { format } from "date-fns";
 import { formatBytes } from "@/lib/utils/filesize";
@@ -6,7 +10,7 @@ import { useFileStore } from "@/stores/fileStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useDragDrop } from "@/hooks/useDragDrop";
 import { useDragStore, resolveIsMove } from "@/stores/dragStore";
-import { joinPath } from "@/lib/utils/path";
+import { fileRoute, joinPath } from "@/lib/utils/path";
 import type { RcloneFile } from "@/lib/rclone/types";
 import { cn } from "@/lib/utils";
 import FileIcon from "./FileIcon";
@@ -20,34 +24,38 @@ interface FileRowProps {
 
 export default function FileRow({ file, provider, currentPath }: FileRowProps) {
   const navigate = useNavigate();
-  const selectedFiles = useFileStore((s) => s.selectedFiles);
-  const selectFile = useFileStore((s) => s.selectFile);
-  const openModal = useUIStore((s) => s.openModal);
+  const selectedFiles = useFileStore((state) => state.selectedFiles);
+  const selectFile = useFileStore((state) => state.selectFile);
+  const openModal = useUIStore((state) => state.openModal);
   const { onDragStart, onDragEnd, onDrop } = useDragDrop();
-  const hover = useDragStore((s) => s.hover);
-
+  const hover = useDragStore((state) => state.hover);
   const fullPath = joinPath(currentPath, file.Name);
   const selected = selectedFiles.has(fullPath);
 
-  const handleClick = (e: MouseEvent) => {
-    selectFile(fullPath, e.ctrlKey || e.metaKey);
+  const open = () => {
+    if (file.IsDir) navigate(fileRoute(provider, fullPath));
+    else openModal("preview", { provider, path: fullPath, file });
   };
 
-  const handleDoubleClick = () => {
-    if (file.IsDir) {
-      navigate(`/files/${provider}/${fullPath}`);
-    } else {
-      openModal("preview", { provider, path: fullPath, file });
+  const handleClick = (event: MouseEvent) => {
+    selectFile(fullPath, event.ctrlKey || event.metaKey);
+  };
+
+  const handleKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Enter") open();
+    if (event.key === " ") {
+      event.preventDefault();
+      selectFile(fullPath, event.ctrlKey || event.metaKey);
     }
   };
 
-  const handleDragOver = (e: DragEvent) => {
+  const handleDragOver = (event: DragEvent) => {
     if (!file.IsDir) return;
-    e.preventDefault();
-    const src = useDragStore.getState().drag?.sourceProvider;
-    const move = resolveIsMove(src === provider, e.altKey);
-    e.dataTransfer.dropEffect = move ? "move" : "copy";
-    hover(provider, e.altKey, e.clientX, e.clientY);
+    event.preventDefault();
+    const source = useDragStore.getState().drag?.sourceProvider;
+    const move = resolveIsMove(source === provider, event.altKey);
+    event.dataTransfer.dropEffect = move ? "move" : "copy";
+    hover(provider, event.altKey, event.clientX, event.clientY);
   };
 
   return (
@@ -58,27 +66,23 @@ export default function FileRow({ file, provider, currentPath }: FileRowProps) {
       fullPath={fullPath}
     >
       <div
+        role="button"
+        tabIndex={0}
         draggable
-        onDragStart={(e) =>
-          onDragStart(
-            { provider, path: fullPath, isDir: file.IsDir },
-            e,
-          )
+        onDragStart={(event) =>
+          onDragStart({ provider, path: fullPath, isDir: file.IsDir }, event)
         }
         onDragEnd={onDragEnd}
         onDragOver={handleDragOver}
-        onDrop={(e) =>
-          file.IsDir
-            ? void onDrop({ provider, path: fullPath }, e)
-            : undefined
+        onDrop={(event) =>
+          file.IsDir ? void onDrop({ provider, path: fullPath }, event) : undefined
         }
         onClick={handleClick}
-        onDoubleClick={handleDoubleClick}
+        onDoubleClick={open}
+        onKeyDown={handleKeyDown}
         className={cn(
-          "group flex items-center gap-3 px-3 py-2 rounded-md cursor-pointer transition-colors",
-          selected
-            ? "bg-accent"
-            : "hover:bg-accent/50",
+          "group flex items-center gap-3 px-3 py-2 rounded-md cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          selected ? "bg-accent" : "hover:bg-accent/50",
         )}
       >
         <FileIcon filename={file.Name} isDir={file.IsDir} size={18} />

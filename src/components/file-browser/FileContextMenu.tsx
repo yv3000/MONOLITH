@@ -38,13 +38,7 @@ export default function FileContextMenu({
     try {
       const savePath = await save({ defaultPath: file.Name });
       if (!savePath) return; // cancelled
-      const slash = Math.max(
-        savePath.lastIndexOf("/"),
-        savePath.lastIndexOf("\\"),
-      );
-      const dir = slash >= 0 ? savePath.slice(0, slash) : "";
-      const name = slash >= 0 ? savePath.slice(slash + 1) : file.Name;
-      const jobid = await downloadFile(provider, fullPath, dir, name);
+      const jobid = await downloadFile(provider, fullPath, savePath);
       addJob({
         id: jobid,
         type: "download",
@@ -54,7 +48,7 @@ export default function FileContextMenu({
         status: "running",
         progress: 0,
       });
-      toast({ title: "Downloading…", description: name });
+      toast({ title: "Downloading…", description: file.Name });
     } catch (e) {
       toast({
         variant: "destructive",

@@ -1,16 +1,22 @@
-import { Cloud, FolderPlus, Upload, ArrowRightLeft } from "lucide-react";
+import { ArrowRightLeft, Cloud, FolderPlus, Upload } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import AddProviderModal from "@/components/providers/AddProviderModal";
 import { useUIStore } from "@/stores/uiStore";
+import { useFileStore } from "@/stores/fileStore";
+import { cn } from "@/lib/utils";
+
+const actionClass =
+  "rounded-lg border border-border bg-card p-4 hover:border-foreground/20 transition-colors text-left disabled:cursor-not-allowed disabled:opacity-50";
 
 export default function QuickActions() {
   const navigate = useNavigate();
-  const openModal = useUIStore((s) => s.openModal);
+  const openModal = useUIStore((state) => state.openModal);
+  const hasDestination = useFileStore((state) => !!state.location.provider);
 
   return (
     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
       <AddProviderModal>
-        <button className="rounded-lg border border-border bg-card p-4 hover:border-foreground/20 transition-colors text-left">
+        <button className={actionClass}>
           <div className="w-10 h-10 rounded-md bg-primary/10 text-primary flex items-center justify-center mb-2">
             <Cloud className="h-5 w-5" />
           </div>
@@ -21,7 +27,9 @@ export default function QuickActions() {
 
       <button
         onClick={() => openModal("upload")}
-        className="rounded-lg border border-border bg-card p-4 hover:border-foreground/20 transition-colors text-left"
+        className={actionClass}
+        disabled={!hasDestination}
+        title={hasDestination ? "Upload files" : "Open a cloud folder first"}
       >
         <div className="w-10 h-10 rounded-md bg-emerald-500/10 text-emerald-500 flex items-center justify-center mb-2">
           <Upload className="h-5 w-5" />
@@ -32,7 +40,9 @@ export default function QuickActions() {
 
       <button
         onClick={() => openModal("newFolder")}
-        className="rounded-lg border border-border bg-card p-4 hover:border-foreground/20 transition-colors text-left"
+        className={actionClass}
+        disabled={!hasDestination}
+        title={hasDestination ? "Create folder" : "Open a cloud folder first"}
       >
         <div className="w-10 h-10 rounded-md bg-amber-500/10 text-amber-500 flex items-center justify-center mb-2">
           <FolderPlus className="h-5 w-5" />
@@ -43,7 +53,7 @@ export default function QuickActions() {
 
       <button
         onClick={() => navigate("/files")}
-        className="rounded-lg border border-border bg-card p-4 hover:border-foreground/20 transition-colors text-left"
+        className={cn(actionClass, "disabled:opacity-100")}
       >
         <div className="w-10 h-10 rounded-md bg-purple-500/10 text-purple-500 flex items-center justify-center mb-2">
           <ArrowRightLeft className="h-5 w-5" />

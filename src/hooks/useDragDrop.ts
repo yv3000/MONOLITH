@@ -1,40 +1,32 @@
 import { useCallback } from "react";
-import { copyFile, moveFile } from "@/lib/rclone/operations";
+import { copyEntry, moveEntry } from "@/lib/rclone/operations";
 import { useJobStore } from "@/stores/jobStore";
 import { useDragStore, resolveIsMove } from "@/stores/dragStore";
 import { joinPath } from "@/lib/utils/path";
+import { useToast } from "@/components/ui/use-toast";
 
 export interface DragPayload {
-  /** rclone remote name */
   provider: string;
-  /** Full path inside provider (file or dir) */
   path: string;
   isDir: boolean;
 }
 
-/**
- * Cross-cloud drag/drop coordination. The dragged item carries provider+path
- * (both in a shared store and the dataTransfer), and the drop target invokes
- * copy/move via the RC API, registering the resulting jobid.
- *
- * Move vs copy is resolved by {@link resolveIsMove}: same-provider defaults to
- * MOVE (Alt = copy); cross-provider defaults to COPY (Alt = move).
- */
 export function useDragDrop() {
-  const addJob = useJobStore((s) => s.addJob);
-  const begin = useDragStore((s) => s.begin);
-  const end = useDragStore((s) => s.end);
+  const addJob = useJobStore((state) => state.addJob);
+  const begin = useDragStore((state) => state.begin);
+  const end = useDragStore((state) => state.end);
+  const { toast } = useToast();
 
   const onDragStart = useCallback(
-    (payload: DragPayload, e: React.DragEvent) => {
+    (payload: DragPayload, event: React.DragEvent) => {
       begin({
         sourceProvider: payload.provider,
         path: payload.path,
         isDir: payload.isDir,
       });
-      e.dataTransfer.effectAllowed = "copyMove";
-      e.dataTransfer.setData(
-        "application/x-nimbusher",
+      event.dataTransfer.effectAllowed = "copyMove";
+      event.dataTransfer.setData(
+        "application/x-monolith",
         JSON.stringify(payload),
       );
     },
@@ -46,11 +38,9 @@ export function useDragDrop() {
   const onDrop = useCallback(
     async (
       target: { provider: string; path: string },
-      e: React.DragEvent,
+      event: React.DragEvent,
     ): Promise<number | null> => {
-      e.preventDefault();
-
-      // Prefer the shared store; fall back to the dataTransfer payload.
+      event.preventDefault();
       let payload: DragPayload | null = null;
       const stored = useDragStore.getState().drag;
       if (stored) {
@@ -61,53 +51,62 @@ export function useDragDrop() {
         };
       } else {
         try {
-          payload = JSON.parse(
-            e.dataTransfer.getData("application/x-nimbusher"),
-          ) as DragPayload;
+          const parsed = JSON.parse(
+            event.dataTransfer.getData("application/x-monolith"),
+          ) as Partial<DragPayload>;
+          if (
+            typeof parsed.provider !== "string" ||
+            typeof parsed.path !== "string" ||
+            typeof parsed.isDir !== "boolean"
+          ) {
+            return null;
+          }
+          payload = parsed as DragPayload;
         } catch {
           return null;
         }
       }
-      if (!payload) return null;
 
       const filename = payload.path.split("/").pop() ?? payload.path;
-      const dstRemote = joinPath(target.path, filename);
+      const destination = joinPath(target.path, filename);
       const sameProvider = payload.provider === target.provider;
-      const samePath = sameProvider && dstRemote === payload.path;
-      if (samePath) {
+      if (sameProvider && destination === payload.path) {
         end();
         return null;
       }
 
-      const isMove = resolveIsMove(sameProvider, e.altKey);
-      const fn = isMove ? moveFile : copyFile;
-
+      const isMove = resolveIsMove(sameProvider, event.altKey);
       try {
-        const jobid = await fn(
+        const jobid = await (isMove ? moveEntry : copyEntry)(
           payload.provider,
           payload.path,
           target.provider,
-          dstRemote,
+          destination,
+          payload.isDir,
         );
         addJob({
           id: jobid,
           type: isMove ? "move" : "copy",
           srcPath: payload.path,
-          dstPath: dstRemote,
+          dstPath: destination,
           srcProvider: payload.provider,
           dstProvider: target.provider,
           status: "running",
           progress: 0,
         });
         return jobid;
-      } catch (err) {
-        console.error("drop transfer failed:", err);
+      } catch (error) {
+        toast({
+          variant: "destructive",
+          title: "Transfer failed",
+          description: String(error),
+        });
         return null;
       } finally {
         end();
       }
     },
-    [addJob, end],
+    [addJob, end, toast],
   );
 
   return { onDragStart, onDragEnd, onDrop };

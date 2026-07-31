@@ -5,7 +5,7 @@ import { Loader2, Search } from "lucide-react";
 import { useUIStore } from "@/stores/uiStore";
 import { useProviderStore } from "@/stores/providerStore";
 import { searchFiles } from "@/lib/rclone/operations";
-import { dirname } from "@/lib/utils/path";
+import { dirname, fileRoute } from "@/lib/utils/path";
 import { formatBytes } from "@/lib/utils/filesize";
 import FileIcon from "@/components/file-browser/FileIcon";
 import ProviderIcon from "@/components/providers/ProviderIcon";
@@ -16,72 +16,100 @@ interface Hit {
   file: RcloneFile;
 }
 
-/**
- * FEATURE 2: global unified search. Opens with Ctrl/Cmd+K, runs a debounced
- * recursive search across every connected cloud in parallel, and navigates to
- * the containing folder of a chosen result.
- */
-export default function SearchPalette() {
-  const open = useUIStore((s) => s.commandOpen);
-  const setOpen = useUIStore((s) => s.setCommandOpen);
-  const providers = useProviderStore((s) => s.providers);
-  const navigate = useNavigate();
+const SEARCH_TIMEOUT_MS = 8_000;
 
+export default function SearchPalette() {
+  const open = useUIStore((state) => state.commandOpen);
+  const setOpen = useUIStore((state) => state.setCommandOpen);
+  const providers = useProviderStore((state) => state.providers);
+  const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Hit[]>([]);
   const [loading, setLoading] = useState(false);
-  const reqId = useRef(0);
+  const [slowProviders, setSlowProviders] = useState<string[]>([]);
+  const [failedProviders, setFailedProviders] = useState<string[]>([]);
+  const requestId = useRef(0);
 
   useEffect(() => {
-    if (!open) {
-      setQuery("");
-      setResults([]);
-      setLoading(false);
-    }
+    if (!open) setQuery("");
   }, [open]);
 
   useEffect(() => {
-    const q = query.trim();
-    if (q.length < 2) {
+    const id = ++requestId.current;
+    const controllers: AbortController[] = [];
+    const normalized = query.trim();
+    setSlowProviders([]);
+    setFailedProviders([]);
+
+    if (!open || normalized.length < 2) {
       setResults([]);
       setLoading(false);
       return;
     }
+
+    setResults([]);
     setLoading(true);
-    const id = ++reqId.current;
-    const timer = setTimeout(async () => {
-      const settled = await Promise.allSettled(
-        providers.map(async (p) => {
-          const files = await searchFiles(p.id, q);
-          return files
-            .slice(0, 20)
-            .map<Hit>((file) => ({ provider: p.id, file }));
-        }),
-      );
-      if (id !== reqId.current) return; // a newer query superseded this one
-      const hits = settled.flatMap((r) =>
-        r.status === "fulfilled" ? r.value : [],
-      );
-      setResults(hits.slice(0, 100));
-      setLoading(false);
+    const debounce = window.setTimeout(() => {
+      if (providers.length === 0) {
+        setLoading(false);
+        return;
+      }
+      let remaining = providers.length;
+      for (const provider of providers) {
+        const controller = new AbortController();
+        controllers.push(controller);
+        let timedOut = false;
+        const timeout = window.setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, SEARCH_TIMEOUT_MS);
+
+        void searchFiles(provider.id, normalized, controller.signal)
+          .then((files) => {
+            if (requestId.current !== id) return;
+            const hits = files
+              .slice(0, 20)
+              .map<Hit>((file) => ({ provider: provider.id, file }));
+            setResults((current) => [...current, ...hits].slice(0, 100));
+          })
+          .catch((error: unknown) => {
+            if (requestId.current !== id) return;
+            if (timedOut) {
+              setSlowProviders((current) => [...current, provider.id]);
+            } else if (
+              !(error instanceof DOMException && error.name === "AbortError")
+            ) {
+              setFailedProviders((current) => [...current, provider.id]);
+            }
+          })
+          .finally(() => {
+            window.clearTimeout(timeout);
+            remaining -= 1;
+            if (requestId.current === id && remaining === 0) setLoading(false);
+          });
+      }
     }, 400);
-    return () => clearTimeout(timer);
-  }, [query, providers]);
+
+    return () => {
+      window.clearTimeout(debounce);
+      controllers.forEach((controller) => controller.abort());
+    };
+  }, [open, providers, query]);
 
   const grouped = useMemo(() => {
-    const map = new Map<string, Hit[]>();
-    for (const h of results) {
-      const arr = map.get(h.provider) ?? [];
-      arr.push(h);
-      map.set(h.provider, arr);
+    const groups = new Map<string, Hit[]>();
+    for (const hit of results) {
+      groups.set(hit.provider, [...(groups.get(hit.provider) ?? []), hit]);
     }
-    return Array.from(map.entries());
+    return Array.from(groups.entries());
   }, [results]);
 
   if (!open) return null;
 
+  const providerName = (id: string) =>
+    providers.find((provider) => provider.id === id)?.displayName ?? id;
   const goto = (hit: Hit) => {
-    navigate(`/files/${hit.provider}/${dirname(hit.file.Path)}`);
+    navigate(fileRoute(hit.provider, dirname(hit.file.Path)));
     setOpen(false);
   };
 
@@ -94,8 +122,8 @@ export default function SearchPalette() {
       <Command
         label="Search all clouds"
         shouldFilter={false}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") setOpen(false);
+        onKeyDown={(event) => {
+          if (event.key === "Escape") setOpen(false);
         }}
         className="absolute left-1/2 top-[14%] w-[560px] max-w-[92vw] -translate-x-1/2 overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl animate-slide-up"
       >
@@ -113,6 +141,16 @@ export default function SearchPalette() {
           )}
         </div>
 
+        {(slowProviders.length > 0 || failedProviders.length > 0) && (
+          <div className="border-b border-border px-3 py-1.5 text-[11px] text-muted-foreground" role="status">
+            Showing partial results.
+            {slowProviders.length > 0 &&
+              ` Timed out: ${slowProviders.map(providerName).join(", ")}.`}
+            {failedProviders.length > 0 &&
+              ` Unavailable: ${failedProviders.map(providerName).join(", ")}.`}
+          </div>
+        )}
+
         <Command.List className="max-h-[50vh] overflow-y-auto p-1">
           {query.trim().length < 2 ? (
             <div className="py-8 text-center text-xs text-muted-foreground">
@@ -129,7 +167,7 @@ export default function SearchPalette() {
           )}
 
           {grouped.map(([providerId, hits]) => {
-            const meta = providers.find((p) => p.id === providerId);
+            const meta = providers.find((provider) => provider.id === providerId);
             return (
               <Command.Group
                 key={providerId}
@@ -149,11 +187,7 @@ export default function SearchPalette() {
                     onSelect={() => goto(hit)}
                     className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm aria-selected:bg-accent"
                   >
-                    <FileIcon
-                      filename={hit.file.Name}
-                      isDir={hit.file.IsDir}
-                      size={16}
-                    />
+                    <FileIcon filename={hit.file.Name} isDir={hit.file.IsDir} size={16} />
                     <span className="flex-1 truncate">{hit.file.Name}</span>
                     <span className="max-w-[180px] truncate text-xs text-muted-foreground">
                       {hit.file.Path}

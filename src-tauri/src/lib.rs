@@ -4,13 +4,11 @@ mod commands;
 mod rclone;
 
 pub fn run() {
-    // Initialize logger (env_logger respects RUST_LOG=info,debug,trace)
-    let _ = env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or("info"),
-    )
-    .try_init();
+    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .try_init();
 
     let builder = tauri::Builder::default()
+        .manage(rclone::daemon::RcloneRcState::default())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_http::init())
@@ -20,10 +18,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init());
 
-    // Updater plugin disabled — needs `plugins.updater` config in tauri.conf.json
-    // (endpoints + pubkey) before it can initialize. Re-enable when releases
-    // are published with `npm run tauri signer generate` keys + endpoint URL.
-
+    // Updater remains disabled until release endpoints and signing keys exist.
     builder
         .invoke_handler(tauri::generate_handler![
             commands::daemon_commands::start_rclone_daemon,
@@ -52,15 +47,12 @@ pub fn run() {
             commands::settings_commands::save_settings,
         ])
         .setup(|app| {
-            // Ensure app data dir exists for rclone.conf
             let app_data_dir = app
                 .path()
                 .app_data_dir()
                 .expect("failed to resolve app data dir");
-            std::fs::create_dir_all(&app_data_dir)
-                .expect("failed to create app data dir");
+            std::fs::create_dir_all(&app_data_dir).expect("failed to create app data dir");
 
-            // Auto-start rclone daemon on launch
             let app_handle = app.handle().clone();
             let config_path = app_data_dir.join("rclone.conf");
             tauri::async_runtime::spawn(async move {
@@ -69,24 +61,24 @@ pub fn run() {
                         log::info!("rclone daemon ready");
                         let _ = app_handle.emit("rclone:daemon-ready", ());
                     }
-                    Err(e) => {
-                        log::error!("rclone daemon failed to start: {e:#}");
-                        let _ = app_handle.emit("rclone:daemon-error", e.to_string());
+                    Err(error) => {
+                        log::error!("rclone daemon failed to start: {error:#}");
+                        let _ = app_handle.emit("rclone:daemon-error", error.to_string());
                     }
                 }
             });
-
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { .. } = event {
-                // Spawn (not block_on): this handler can run on a Tokio runtime
-                // worker thread, and block_on there deadlocks the multi-threaded
-                // runtime. The daemon is stopped best-effort; the OS reaps the
-                // child even if the window finishes closing first.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let window = window.clone();
                 let app = window.app_handle().clone();
                 tauri::async_runtime::spawn(async move {
-                    let _ = rclone::daemon::stop_daemon(&app).await;
+                    if let Err(error) = rclone::daemon::stop_daemon(&app).await {
+                        log::error!("failed to stop rclone during close: {error:#}");
+                    }
+                    let _ = window.destroy();
                 });
             }
         })

@@ -39,7 +39,6 @@ export default function Settings() {
   const [target, setTarget] = useState("");
 
   useEffect(() => {
-    void settings.load();
     void getRcloneVersion()
       .then(setRcloneVersion)
       .catch(() => setRcloneVersion("unknown"));
@@ -125,17 +124,6 @@ export default function Settings() {
             type="checkbox"
             checked={settings.showHidden}
             onChange={(e) => void settings.update({ showHidden: e.target.checked })}
-            className="h-4 w-4"
-          />
-        </label>
-        <label className="flex items-center justify-between">
-          <span className="text-sm">Auto-start rclone daemon on launch</span>
-          <input
-            type="checkbox"
-            checked={settings.autoStartDaemon}
-            onChange={(e) =>
-              void settings.update({ autoStartDaemon: e.target.checked })
-            }
             className="h-4 w-4"
           />
         </label>
@@ -309,7 +297,7 @@ export default function Settings() {
         <h2 className="text-sm font-semibold">About</h2>
         <div className="text-xs text-muted-foreground space-y-1">
           <p>
-            <strong>NimbusHer</strong> v1.0.0
+            <strong>MONOLITH</strong> v1.0.0
           </p>
           <p>
             <strong>rclone:</strong>{" "}

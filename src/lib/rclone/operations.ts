@@ -4,52 +4,63 @@ import type {
   ListResponse,
   RcloneFile,
   RcloneJobStatus,
+  RcloneStats,
 } from "./types";
 
-/** Append `:` to a remote name if missing. */
 const fsName = (fs: string): string => (fs.endsWith(":") ? fs : `${fs}:`);
+const fsPath = (fs: string, path: string): string =>
+  `${fsName(fs)}${path.replace(/^\/+/, "")}`;
 
-/** List files/dirs at `path` inside remote. */
 export async function listFiles(
   fs: string,
   remote = "",
+  signal?: AbortSignal,
 ): Promise<RcloneFile[]> {
-  const resp = await rcloneClient.call<ListResponse>("operations/list", {
-    fs: fsName(fs),
-    remote,
-    opt: {
-      recurse: false,
-      showHash: false,
-      filesOnly: false,
-      dirsOnly: false,
-      noModTime: false,
+  const response = await rcloneClient.call<ListResponse>(
+    "operations/list",
+    {
+      fs: fsName(fs),
+      remote,
+      opt: {
+        recurse: false,
+        showHash: false,
+        filesOnly: false,
+        dirsOnly: false,
+        noModTime: false,
+      },
     },
-  });
-  return resp.list ?? [];
+    signal,
+  );
+  return response.list ?? [];
 }
 
-/** Recursive list with optional name filter (post-filtered client-side). */
 export async function searchFiles(
   fs: string,
   query: string,
+  signal?: AbortSignal,
 ): Promise<RcloneFile[]> {
-  const resp = await rcloneClient.call<ListResponse>("operations/list", {
-    fs: fsName(fs),
-    remote: "",
-    opt: { recurse: true, filesOnly: true },
-  });
-  const q = query.toLowerCase();
-  return (resp.list ?? []).filter((f) => f.Name.toLowerCase().includes(q));
+  const response = await rcloneClient.call<ListResponse>(
+    "operations/list",
+    {
+      fs: fsName(fs),
+      remote: "",
+      opt: { recurse: true, filesOnly: true },
+    },
+    signal,
+  );
+  const normalized = query.toLowerCase();
+  return (response.list ?? []).filter((file) =>
+    file.Name.toLowerCase().includes(normalized),
+  );
 }
 
-/** Copy file (async — returns jobid). */
 export async function copyFile(
   srcFs: string,
   srcRemote: string,
   dstFs: string,
   dstRemote: string,
 ): Promise<number> {
-  const resp = await rcloneClient.call<{ jobid: number }>(
+  const response = await rcloneClient.call<{ jobid: number }>(
     "operations/copyfile",
     {
       srcFs: fsName(srcFs),
@@ -59,17 +70,16 @@ export async function copyFile(
       _async: true,
     },
   );
-  return resp.jobid;
+  return response.jobid;
 }
 
-/** Move file (async — returns jobid). */
 export async function moveFile(
   srcFs: string,
   srcRemote: string,
   dstFs: string,
   dstRemote: string,
 ): Promise<number> {
-  const resp = await rcloneClient.call<{ jobid: number }>(
+  const response = await rcloneClient.call<{ jobid: number }>(
     "operations/movefile",
     {
       srcFs: fsName(srcFs),
@@ -79,43 +89,68 @@ export async function moveFile(
       _async: true,
     },
   );
-  return resp.jobid;
+  return response.jobid;
 }
 
-/** Delete a single file. */
-export async function deleteFile(fs: string, remote: string): Promise<void> {
-  await rcloneClient.call("operations/deletefile", {
-    fs: fsName(fs),
-    remote,
-  });
-}
-
-/** Recursive delete of folder. */
-export async function purgeDir(fs: string, remote: string): Promise<number> {
-  const resp = await rcloneClient.call<{ jobid?: number }>("operations/purge", {
-    fs: fsName(fs),
-    remote,
+/** Copy a file or a complete directory, returning the async job ID. */
+export async function copyEntry(
+  srcFs: string,
+  srcRemote: string,
+  dstFs: string,
+  dstRemote: string,
+  isDir: boolean,
+): Promise<number> {
+  if (!isDir) return copyFile(srcFs, srcRemote, dstFs, dstRemote);
+  const response = await rcloneClient.call<{ jobid: number }>("sync/copy", {
+    srcFs: fsPath(srcFs, srcRemote),
+    dstFs: fsPath(dstFs, dstRemote),
+    createEmptySrcDirs: true,
     _async: true,
   });
-  return resp.jobid ?? 0;
+  return response.jobid;
 }
 
-/** Make a new folder. */
-export async function createFolder(fs: string, remote: string): Promise<void> {
-  await rcloneClient.call("operations/mkdir", {
-    fs: fsName(fs),
-    remote,
+/** Move a file or a complete directory, returning the async job ID. */
+export async function moveEntry(
+  srcFs: string,
+  srcRemote: string,
+  dstFs: string,
+  dstRemote: string,
+  isDir: boolean,
+): Promise<number> {
+  if (!isDir) return moveFile(srcFs, srcRemote, dstFs, dstRemote);
+  const response = await rcloneClient.call<{ jobid: number }>("sync/move", {
+    srcFs: fsPath(srcFs, srcRemote),
+    dstFs: fsPath(dstFs, dstRemote),
+    createEmptySrcDirs: true,
+    _async: true,
   });
+  return response.jobid;
 }
 
-/** Get storage stats for a remote. */
+export async function deleteFile(fs: string, remote: string): Promise<void> {
+  await rcloneClient.call("operations/deletefile", { fs: fsName(fs), remote });
+}
+
+export async function purgeDir(fs: string, remote: string): Promise<number> {
+  const response = await rcloneClient.call<{ jobid: number }>(
+    "operations/purge",
+    { fs: fsName(fs), remote, _async: true },
+  );
+  if (!response.jobid) throw new Error("rclone returned no purge job ID");
+  return response.jobid;
+}
+
+export async function createFolder(fs: string, remote: string): Promise<void> {
+  await rcloneClient.call("operations/mkdir", { fs: fsName(fs), remote });
+}
+
 export async function getAbout(fs: string): Promise<AboutResponse> {
   return rcloneClient.call<AboutResponse>("operations/about", {
     fs: fsName(fs),
   });
 }
 
-/** Get info for a single file/dir. */
 export async function getStat(
   fs: string,
   remote: string,
@@ -126,38 +161,36 @@ export async function getStat(
   });
 }
 
-/** List all configured remotes (without trailing `:`). */
 export async function listRemotes(): Promise<string[]> {
-  const resp = await rcloneClient.call<{ remotes: string[] }>(
+  const response = await rcloneClient.call<{ remotes: string[] }>(
     "config/listremotes",
   );
-  return (resp.remotes ?? []).map((r) => r.replace(/:$/, ""));
+  return (response.remotes ?? []).map((remote) => remote.replace(/:$/, ""));
 }
 
-/** Get a remote's raw config (includes the backend `type`) via config/get. */
 export async function getRemoteConfig(
   name: string,
 ): Promise<Record<string, string>> {
   return rcloneClient.call<Record<string, string>>("config/get", { name });
 }
 
-/** Get job status by jobid. */
 export async function getJobStatus(jobId: number): Promise<RcloneJobStatus> {
   return rcloneClient.call<RcloneJobStatus>("job/status", { jobid: jobId });
 }
 
-/** List all known jobs (running + recently completed). */
+export async function getJobStats(group: string): Promise<RcloneStats> {
+  return rcloneClient.call<RcloneStats>("core/stats", { group, short: true });
+}
+
 export async function listJobs(): Promise<{ jobids: number[] }> {
   return rcloneClient.call<{ jobids: number[] }>("job/list");
 }
 
-/** Stop a running job. */
 export async function stopJob(jobId: number): Promise<void> {
   await rcloneClient.call("job/stop", { jobid: jobId });
 }
 
-/** Get rclone version. */
 export async function getVersion(): Promise<string> {
-  const r = await rcloneClient.call<{ version: string }>("core/version");
-  return r.version;
+  const response = await rcloneClient.call<{ version: string }>("core/version");
+  return response.version;
 }

@@ -13,7 +13,6 @@ interface FileState {
   sortBy: SortField;
   sortOrder: SortOrder;
   searchQuery: string;
-
   navigate: (provider: string, path: string) => Promise<void>;
   refresh: () => Promise<void>;
   selectFile: (path: string, multi?: boolean) => void;
@@ -21,8 +20,10 @@ interface FileState {
   clearSelection: () => void;
   setViewMode: (mode: ViewMode) => void;
   setSort: (sortBy: SortField, sortOrder?: SortOrder) => void;
-  setSearchQuery: (q: string) => void;
+  setSearchQuery: (query: string) => void;
 }
+
+let navigationController: AbortController | null = null;
 
 export const useFileStore = create<FileState>((set, get) => ({
   location: { provider: "", path: "" },
@@ -36,6 +37,9 @@ export const useFileStore = create<FileState>((set, get) => ({
   searchQuery: "",
 
   navigate: async (provider, path) => {
+    navigationController?.abort();
+    const controller = new AbortController();
+    navigationController = controller;
     set({
       loading: true,
       error: null,
@@ -43,39 +47,36 @@ export const useFileStore = create<FileState>((set, get) => ({
       location: { provider, path },
     });
     try {
-      const files = await listFiles(provider, path);
-      set({ files, loading: false });
-    } catch (e) {
-      set({ error: String(e), loading: false, files: [] });
+      const files = await listFiles(provider, path, controller.signal);
+      if (!controller.signal.aborted) set({ files, loading: false });
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        set({ error: String(error), loading: false, files: [] });
+      }
+    } finally {
+      if (navigationController === controller) navigationController = null;
     }
   },
 
   refresh: async () => {
     const { location, navigate } = get();
-    if (location.provider) {
-      await navigate(location.provider, location.path);
-    }
+    if (location.provider) await navigate(location.provider, location.path);
   },
 
   selectFile: (path, multi = false) =>
     set((state) => {
-      const sel = new Set(state.selectedFiles);
+      const selected = new Set(state.selectedFiles);
       if (multi) {
-        if (sel.has(path)) sel.delete(path);
-        else sel.add(path);
+        if (selected.has(path)) selected.delete(path);
+        else selected.add(path);
       } else {
-        sel.clear();
-        sel.add(path);
+        selected.clear();
+        selected.add(path);
       }
-      return { selectedFiles: sel };
+      return { selectedFiles: selected };
     }),
 
-  selectRange: (paths) =>
-    set(() => {
-      const sel = new Set<string>(paths);
-      return { selectedFiles: sel };
-    }),
-
+  selectRange: (paths) => set({ selectedFiles: new Set(paths) }),
   clearSelection: () => set({ selectedFiles: new Set() }),
   setViewMode: (viewMode) => set({ viewMode }),
   setSort: (sortBy, sortOrder) =>

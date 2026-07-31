@@ -1,64 +1,56 @@
 import { useEffect, useState } from "react";
-import { Minus, Square, X, Copy } from "lucide-react";
+import { Copy, Minus, Square, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 
-/** Custom title bar (window decorations are off; we draw our own). */
 export default function TitleBar() {
   const [isMaximized, setIsMaximized] = useState(false);
 
   useEffect(() => {
-    const w = getCurrentWindow();
+    const window = getCurrentWindow();
     let unlisten: (() => void) | undefined;
-
     void (async () => {
       try {
-        setIsMaximized(await w.isMaximized());
-        unlisten = await w.onResized(async () => {
-          setIsMaximized(await w.isMaximized());
+        setIsMaximized(await window.isMaximized());
+        unlisten = await window.onResized(async () => {
+          setIsMaximized(await window.isMaximized());
         });
       } catch {
-        /* not in tauri context */
+        // Browser-only rendering has no Tauri window.
       }
     })();
-
     return () => unlisten?.();
   }, []);
-
-  const handleMinimize = () => void getCurrentWindow().minimize().catch(() => {});
-  const handleMaxToggle = () =>
-    void getCurrentWindow().toggleMaximize().catch(() => {});
-  const handleClose = () => void getCurrentWindow().close().catch(() => {});
 
   return (
     <div
       data-tauri-drag-region
-      className={cn(
-        "h-9 shrink-0 flex items-center justify-between bg-background border-b border-border select-none",
-      )}
+      className="h-9 shrink-0 flex items-center justify-between bg-background border-b border-border select-none"
     >
       <div
         data-tauri-drag-region
         className="flex-1 px-4 text-xs font-medium text-muted-foreground"
       >
-        NimbusHer
+        MONOLITH
       </div>
-
       <div className="flex items-center h-full">
         <Button
           variant="ghost"
           size="icon"
-          onClick={handleMinimize}
+          onClick={() => void getCurrentWindow().minimize().catch(() => undefined)}
           className="h-9 w-12 rounded-none"
+          aria-label="Minimize window"
         >
           <Minus className="h-3.5 w-3.5" />
         </Button>
         <Button
           variant="ghost"
           size="icon"
-          onClick={handleMaxToggle}
+          onClick={() =>
+            void getCurrentWindow().toggleMaximize().catch(() => undefined)
+          }
           className="h-9 w-12 rounded-none"
+          aria-label={isMaximized ? "Restore window" : "Maximize window"}
         >
           {isMaximized ? (
             <Copy className="h-3 w-3" />
@@ -69,8 +61,9 @@ export default function TitleBar() {
         <Button
           variant="ghost"
           size="icon"
-          onClick={handleClose}
+          onClick={() => void getCurrentWindow().close().catch(() => undefined)}
           className="h-9 w-12 rounded-none hover:bg-destructive hover:text-destructive-foreground"
+          aria-label="Close window"
         >
           <X className="h-3.5 w-3.5" />
         </Button>

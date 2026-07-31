@@ -12,10 +12,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useUIStore } from "@/stores/uiStore";
 import { useProviderStore } from "@/stores/providerStore";
-import { useFileStore } from "@/stores/fileStore";
 import { useJobStore } from "@/stores/jobStore";
 import { useToast } from "@/components/ui/use-toast";
-import { copyFile, moveFile } from "@/lib/rclone/operations";
+import { copyEntry, moveEntry } from "@/lib/rclone/operations";
 import { joinPath } from "@/lib/utils/path";
 import ProviderIcon from "@/components/providers/ProviderIcon";
 import { cn } from "@/lib/utils";
@@ -32,18 +31,15 @@ interface MoveCopyModalProps {
 }
 
 export default function MoveCopyModal({ mode }: MoveCopyModalProps) {
-  const activeModal = useUIStore((s) => s.activeModal);
-  const payload = useUIStore((s) => s.modalPayload as Payload | undefined);
-  const closeModal = useUIStore((s) => s.closeModal);
-  const providers = useProviderStore((s) => s.providers);
-  const refresh = useFileStore((s) => s.refresh);
-  const addJob = useJobStore((s) => s.addJob);
+  const activeModal = useUIStore((state) => state.activeModal);
+  const payload = useUIStore((state) => state.modalPayload as Payload | undefined);
+  const closeModal = useUIStore((state) => state.closeModal);
+  const providers = useProviderStore((state) => state.providers);
+  const addJob = useJobStore((state) => state.addJob);
   const { toast } = useToast();
-
   const [target, setTarget] = useState<string | null>(null);
   const [destPath, setDestPath] = useState("");
   const [busy, setBusy] = useState(false);
-
   const open = activeModal === mode && !!payload;
 
   useEffect(() => {
@@ -55,7 +51,7 @@ export default function MoveCopyModal({ mode }: MoveCopyModalProps) {
 
   if (!open || !payload) {
     return (
-      <Dialog open={false} onOpenChange={() => {}}>
+      <Dialog open={false} onOpenChange={() => undefined}>
         <DialogContent />
       </Dialog>
     );
@@ -65,28 +61,31 @@ export default function MoveCopyModal({ mode }: MoveCopyModalProps) {
     if (!target) return;
     setBusy(true);
     try {
-      const filename = payload.file.Name;
-      const dst = joinPath(destPath.trim(), filename);
-      const fn = mode === "move" ? moveFile : copyFile;
-      const jobid = await fn(payload.provider, payload.path, target, dst);
+      const destination = joinPath(destPath.trim(), payload.file.Name);
+      const jobid = await (mode === "move" ? moveEntry : copyEntry)(
+        payload.provider,
+        payload.path,
+        target,
+        destination,
+        payload.file.IsDir,
+      );
       addJob({
         id: jobid,
         type: mode,
         srcPath: payload.path,
         srcProvider: payload.provider,
-        dstPath: dst,
+        dstPath: destination,
         dstProvider: target,
         status: "running",
         progress: 0,
       });
       toast({ title: `${mode === "move" ? "Moving" : "Copying"}…` });
-      await refresh();
       closeModal();
-    } catch (e) {
+    } catch (error) {
       toast({
         variant: "destructive",
         title: `${mode === "move" ? "Move" : "Copy"} failed`,
-        description: String(e),
+        description: String(error),
       });
     } finally {
       setBusy(false);
@@ -94,12 +93,10 @@ export default function MoveCopyModal({ mode }: MoveCopyModalProps) {
   };
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && closeModal()}>
+    <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && closeModal()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>
-            {mode === "move" ? "Move" : "Copy"} to…
-          </DialogTitle>
+          <DialogTitle>{mode === "move" ? "Move" : "Copy"} to…</DialogTitle>
           <DialogDescription>
             <span className="font-mono">{payload.file.Name}</span>
           </DialogDescription>
@@ -109,20 +106,24 @@ export default function MoveCopyModal({ mode }: MoveCopyModalProps) {
           <div className="space-y-1">
             <label className="text-sm font-medium">Destination cloud</label>
             <div className="grid grid-cols-2 gap-2 max-h-60 overflow-y-auto">
-              {providers.map((p) => (
+              {providers.map((provider) => (
                 <button
-                  key={p.id}
-                  onClick={() => setTarget(p.id)}
+                  key={provider.id}
+                  onClick={() => setTarget(provider.id)}
                   className={cn(
                     "flex items-center gap-2 p-2 rounded-md border transition-colors text-left",
-                    target === p.id
+                    target === provider.id
                       ? "border-primary bg-accent"
                       : "border-border hover:bg-accent/50",
                   )}
                 >
-                  <ProviderIcon icon={p.icon} color={p.color} size={24} />
+                  <ProviderIcon
+                    icon={provider.icon}
+                    color={provider.color}
+                    size={24}
+                  />
                   <span className="text-sm font-medium truncate">
-                    {p.displayName}
+                    {provider.displayName}
                   </span>
                 </button>
               ))}
@@ -133,11 +134,11 @@ export default function MoveCopyModal({ mode }: MoveCopyModalProps) {
             <label className="text-sm font-medium">Destination path</label>
             <Input
               value={destPath}
-              onChange={(e) => setDestPath(e.target.value)}
+              onChange={(event) => setDestPath(event.target.value)}
               placeholder="/ (root)"
             />
             <p className="text-xs text-muted-foreground">
-              File will be saved as{" "}
+              Entry will be saved as{" "}
               <span className="font-mono">
                 {target}:{joinPath(destPath, payload.file.Name)}
               </span>

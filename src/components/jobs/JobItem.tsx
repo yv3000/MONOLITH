@@ -112,6 +112,10 @@ export default function JobItem({ job, variant = "compact" }: JobItemProps) {
         </>
       )}
 
+      {job.status === "running" && job.error && (
+        <p className="text-xs text-destructive mt-1 line-clamp-2">{job.error}</p>
+      )}
+
       {job.status === "failed" && job.error && (
         <p className="text-xs text-destructive mt-1 line-clamp-2">{job.error}</p>
       )}

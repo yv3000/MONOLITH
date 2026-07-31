@@ -1,12 +1,13 @@
 use anyhow::{anyhow, Result};
 use once_cell::sync::OnceCell;
 use parking_lot::Mutex;
+use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
-/// Stored RC API auth credentials. Generated fresh each daemon start.
+/// RC API credentials generated fresh for each daemon process.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RcloneRcAuth {
     pub url: String,
@@ -14,18 +15,32 @@ pub struct RcloneRcAuth {
     pub password: String,
 }
 
-/// Process handle for the spawned rclone daemon. Never moved across threads
-/// directly — we use a mutex to allow `kill` from anywhere.
+/// Mutable auth state so stop/start can replace credentials safely.
+#[derive(Default)]
+pub struct RcloneRcState(Mutex<Option<RcloneRcAuth>>);
+
+impl RcloneRcState {
+    pub fn get(&self) -> Option<RcloneRcAuth> {
+        self.0.lock().clone()
+    }
+
+    fn set(&self, auth: RcloneRcAuth) {
+        *self.0.lock() = Some(auth);
+    }
+
+    fn clear(&self) {
+        self.0.lock().take();
+    }
+}
+
+/// Process handle for the spawned rclone daemon.
 static RCLONE_PROCESS: OnceCell<Mutex<Option<Child>>> = OnceCell::new();
 
 fn process_slot() -> &'static Mutex<Option<Child>> {
     RCLONE_PROCESS.get_or_init(|| Mutex::new(None))
 }
 
-/// Resolve path to bundled rclone binary for the running platform.
-///
-/// Looks in `<resource_dir>/binaries/` first (production bundle), then falls
-/// back to `<project>/src-tauri/binaries/` for `tauri dev`.
+/// Resolve the bundled rclone binary for the current platform.
 pub fn get_rclone_binary_path(app: &AppHandle) -> Result<PathBuf> {
     let binary_name = if cfg!(target_os = "windows") {
         if cfg!(target_arch = "aarch64") {
@@ -45,7 +60,6 @@ pub fn get_rclone_binary_path(app: &AppHandle) -> Result<PathBuf> {
         "rclone-x86_64-unknown-linux-gnu"
     };
 
-    // 1) bundled resource dir (production)
     let resource_dir = app
         .path()
         .resource_dir()
@@ -56,23 +70,23 @@ pub fn get_rclone_binary_path(app: &AppHandle) -> Result<PathBuf> {
         return Ok(bundled);
     }
 
-    // 2) dev fallback: walk up from CARGO_MANIFEST_DIR to find src-tauri/binaries
     if let Ok(manifest_dir) = std::env::var("CARGO_MANIFEST_DIR") {
-        let dev = PathBuf::from(manifest_dir).join("binaries").join(binary_name);
+        let dev = PathBuf::from(manifest_dir)
+            .join("binaries")
+            .join(binary_name);
         if dev.exists() {
             ensure_executable(&dev)?;
             return Ok(dev);
         }
     }
 
-    // 3) cwd fallback: ./src-tauri/binaries/<name>
-    let cwd_dev = std::env::current_dir()
+    if let Some(dev) = std::env::current_dir()
         .ok()
-        .map(|c| c.join("src-tauri").join("binaries").join(binary_name));
-    if let Some(p) = cwd_dev {
-        if p.exists() {
-            ensure_executable(&p)?;
-            return Ok(p);
+        .map(|cwd| cwd.join("src-tauri").join("binaries").join(binary_name))
+    {
+        if dev.exists() {
+            ensure_executable(&dev)?;
+            return Ok(dev);
         }
     }
 
@@ -86,22 +100,35 @@ fn ensure_executable(_path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(_path)?.permissions();
-        if perms.mode() & 0o111 == 0 {
-            perms.set_mode(0o755);
-            std::fs::set_permissions(_path, perms)?;
+        let mut permissions = std::fs::metadata(_path)?.permissions();
+        if permissions.mode() & 0o111 == 0 {
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(_path, permissions)?;
         }
     }
     Ok(())
 }
 
-/// Start rclone daemon (`rclone rcd`) on `localhost:5572`.
-///
-/// Generates a random password each start, stores it in app state, and emits
-/// `rclone:auth` event so the frontend can talk directly to the RC API.
+/// Create or truncate an app-private file and repair legacy Unix permissions.
+fn prepare_private_file(path: &Path, truncate: bool) -> Result<()> {
+    let mut options = OpenOptions::new();
+    options.create(true).write(true).truncate(truncate);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+/// Start `rclone rcd` on a random loopback port with fresh per-session auth.
 pub async fn start_daemon(app: &AppHandle, config_path: &Path) -> Result<()> {
-    // If a previous child handle is still in the slot but has actually exited
-    // (e.g. port conflict on prior run), clear it so we can respawn.
     {
         let mut slot = process_slot().lock();
         if let Some(child) = slot.as_mut() {
@@ -112,16 +139,14 @@ pub async fn start_daemon(app: &AppHandle, config_path: &Path) -> Result<()> {
                 }
                 _ => {
                     log::info!("clearing dead rclone process slot");
-                    let _ = slot.take();
+                    slot.take();
                 }
             }
         }
     }
+    app.state::<RcloneRcState>().clear();
 
-    // Pick a free port dynamically. Asks the OS for any available port, then
-    // releases it; rclone will rebind microseconds later. Avoids stale
-    // TIME_WAIT / orphan processes locking a fixed port across dev sessions.
-    let port: u16 = {
+    let port = {
         let listener = std::net::TcpListener::bind("127.0.0.1:0")
             .map_err(|e| anyhow!("failed to find a free port: {e}"))?;
         listener.local_addr()?.port()
@@ -132,110 +157,89 @@ pub async fn start_daemon(app: &AppHandle, config_path: &Path) -> Result<()> {
     let binary = get_rclone_binary_path(app)?;
     log::info!("starting rclone daemon: {:?}", binary);
 
-    // Generate random 24-char password (uuid v4 hex) for RC API basic auth.
-    let pw = uuid::Uuid::new_v4().simple().to_string();
-    let rc_password: String = pw.chars().take(24).collect();
-    let rc_user = "nimbusher".to_string();
+    let password = uuid::Uuid::new_v4().simple().to_string();
+    let rc_password: String = password.chars().take(24).collect();
+    let rc_user = "monolith".to_string();
 
-    // Ensure config file exists (rclone will create on first write but be safe).
-    if let Some(parent) = config_path.parent() {
-        std::fs::create_dir_all(parent).ok();
-    }
-    if !config_path.exists() {
-        std::fs::write(config_path, "").ok();
-    }
-
-    // Path for rclone's own log file (used to surface startup errors).
-    let log_path = config_path
+    let parent = config_path
         .parent()
-        .map(|p| p.join("rclone.log"))
         .ok_or_else(|| anyhow!("config path has no parent dir"))?;
-    // Truncate previous log so we only see this run's output.
-    let _ = std::fs::write(&log_path, "");
+    std::fs::create_dir_all(parent)?;
+    prepare_private_file(config_path, false)?;
+    let log_path = parent.join("rclone.log");
+    prepare_private_file(&log_path, true)?;
 
-    let config_str = config_path
-        .to_str()
-        .ok_or_else(|| anyhow!("non-utf8 config path"))?;
-    let log_str = log_path
-        .to_str()
-        .ok_or_else(|| anyhow!("non-utf8 log path"))?;
+    let mut command = std::process::Command::new(&binary);
+    command
+        .args([
+            "rcd",
+            "--rc-addr",
+            &rc_addr,
+            "--rc-allow-origin",
+            "*",
+            "--rc-serve",
+            "--config",
+        ])
+        .arg(config_path)
+        .args(["--log-file"])
+        .arg(&log_path)
+        .args([
+            "--log-level",
+            "INFO",
+            "--transfers",
+            "4",
+            "--checkers",
+            "8",
+            "--rc-job-expire-duration",
+            "1h",
+        ])
+        // Keep the RC password out of process listings.
+        .env("RCLONE_RC_USER", &rc_user)
+        .env("RCLONE_RC_PASS", &rc_password)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
 
-    let mut cmd = std::process::Command::new(&binary);
-    cmd.args([
-        "rcd",
-        "--rc-addr",
-        &rc_addr,
-        "--rc-user",
-        &rc_user,
-        "--rc-pass",
-        &rc_password,
-        "--rc-allow-origin",
-        "*",
-        // Serve remote objects over HTTP at /[remote:]/path so the frontend can
-        // stream inline previews (images/pdf/text) using the same Basic auth.
-        "--rc-serve",
-        "--config",
-        config_str,
-        "--log-file",
-        log_str,
-        "--log-level",
-        "INFO",
-        "--transfers",
-        "4",
-        "--checkers",
-        "8",
-    ])
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
-
-    // On Windows, hide the console window of the spawned rclone child.
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        command.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let child = cmd
+    let child = command
         .spawn()
         .map_err(|e| anyhow!("failed to spawn rclone: {e}"))?;
     *process_slot().lock() = Some(child);
 
-    // Poll until ready; if it times out or rclone exited, surface its log.
-    if let Err(e) = wait_for_daemon_ready(port, &rc_user, &rc_password).await {
+    if let Err(error) = wait_for_daemon_ready(port, &rc_user, &rc_password).await {
         let log_tail = read_log_tail(&log_path, 30);
-        let exit_info = {
+        let process_status = {
             let mut slot = process_slot().lock();
-            if let Some(child) = slot.as_mut() {
-                child
-                    .try_wait()
-                    .ok()
-                    .flatten()
-                    .map(|s| format!("rclone exited with {s}"))
-                    .unwrap_or_else(|| "rclone still running".to_string())
-            } else {
-                "no child handle".to_string()
+            match slot
+                .as_mut()
+                .and_then(|child| child.try_wait().ok())
+                .flatten()
+            {
+                Some(status) => format!("rclone exited with {status}"),
+                None => "rclone did not become ready".to_string(),
             }
         };
-        log::error!("rclone startup failed: {exit_info}\n--- rclone.log tail ---\n{log_tail}");
+        terminate_process()?;
+        app.state::<RcloneRcState>().clear();
+        log::error!("rclone startup failed: {process_status}\n--- rclone.log tail ---\n{log_tail}");
         return Err(anyhow!(
-            "{e}\n{exit_info}\n--- rclone.log (last lines) ---\n{log_tail}"
+            "{error}\n{process_status}\n--- rclone.log (last lines) ---\n{log_tail}"
         ));
     }
-    log::info!("rclone daemon ready on {rc_addr}");
 
     let auth = RcloneRcAuth {
         url: format!("http://{rc_addr}"),
         user: rc_user,
         password: rc_password,
     };
-
-    // Store in app state (replace any previous)
-    app.manage(auth.clone());
-
-    // Notify frontend
+    app.state::<RcloneRcState>().set(auth.clone());
     app.emit("rclone:auth", &auth).ok();
-
+    log::info!("rclone daemon ready on {rc_addr}");
     Ok(())
 }
 
@@ -243,31 +247,45 @@ async fn wait_for_daemon_ready(port: u16, user: &str, password: &str) -> Result<
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(2))
         .build()?;
-    let url = format!("http://127.0.0.1:{port}/rc/noop");
-    let max_attempts = 50; // 50 * 200ms = 10s
-    for attempt in 0..max_attempts {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        let resp = client
-            .post(&url)
-            .basic_auth(user, Some(password))
-            .json(&serde_json::json!({}))
-            .send()
-            .await;
-        if matches!(&resp, Ok(r) if r.status().is_success()) {
-            log::info!(
-                "rclone daemon healthy after {}ms",
-                (attempt + 1) * 200
-            );
-            return Ok(());
+    let url = format!("http://127.0.0.1:{port}/rc/noopauth");
+    match tokio::time::timeout(Duration::from_secs(10), async {
+        let mut attempts = 0;
+        loop {
+            attempts += 1;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let response = client
+                .post(&url)
+                .basic_auth(user, Some(password))
+                .json(&serde_json::json!({}))
+                .send()
+                .await;
+            if matches!(&response, Ok(value) if value.status().is_success()) {
+                log::info!("rclone daemon healthy after {} attempt(s)", attempts);
+                return;
+            }
         }
+    })
+    .await
+    {
+        Ok(()) => Ok(()),
+        Err(_) => Err(anyhow!("rclone daemon did not start within 10 seconds")),
     }
-    Err(anyhow!("rclone daemon did not start within 10 seconds"))
 }
 
-/// Stop the rclone daemon. Tries graceful `core/quit`, then SIGKILL.
+fn terminate_process() -> Result<()> {
+    let child = process_slot().lock().take();
+    if let Some(mut child) = child {
+        if child.try_wait()?.is_none() {
+            child.kill()?;
+            child.wait()?;
+        }
+    }
+    Ok(())
+}
+
+/// Stop the daemon gracefully, then kill and reap it if needed.
 pub async fn stop_daemon(app: &AppHandle) -> Result<()> {
-    // Try graceful shutdown first
-    if let Some(auth) = app.try_state::<RcloneRcAuth>() {
+    if let Some(auth) = app.state::<RcloneRcState>().get() {
         let _ = reqwest::Client::builder()
             .timeout(Duration::from_secs(1))
             .build()?
@@ -278,36 +296,26 @@ pub async fn stop_daemon(app: &AppHandle) -> Result<()> {
             .await;
     }
 
-    // Take the child out of the mutex BEFORE any .await — parking_lot
-    // guards are not Send and Tauri runs commands on a multi-threaded runtime.
-    let child_opt = {
-        let mut slot = process_slot().lock();
-        slot.take()
-    };
-
-    if let Some(mut child) = child_opt {
-        // Give it a brief moment to exit gracefully
+    let child = process_slot().lock().take();
+    if let Some(mut child) = child {
         tokio::time::sleep(Duration::from_millis(300)).await;
-        match child.try_wait() {
-            Ok(Some(_)) => log::info!("rclone exited gracefully"),
-            _ => {
-                child.kill().ok();
-                log::info!("rclone killed");
-            }
+        if child.try_wait()?.is_none() {
+            child.kill()?;
+            child.wait()?;
+            log::info!("rclone killed and reaped");
+        } else {
+            log::info!("rclone exited gracefully");
         }
     }
+    app.state::<RcloneRcState>().clear();
     Ok(())
 }
 
-
-
-/// Read the last `n` lines of a file. Returns "(empty)" if missing/empty.
-fn read_log_tail(path: &Path, n: usize) -> String {
+fn read_log_tail(path: &Path, lines: usize) -> String {
     let raw = match std::fs::read_to_string(path) {
-        Ok(s) if !s.is_empty() => s,
+        Ok(value) if !value.is_empty() => value,
         _ => return "(empty)".to_string(),
     };
-    let lines: Vec<&str> = raw.lines().collect();
-    let start = lines.len().saturating_sub(n);
-    lines[start..].join("\n")
+    let values: Vec<&str> = raw.lines().collect();
+    values[values.len().saturating_sub(lines)..].join("\n")
 }

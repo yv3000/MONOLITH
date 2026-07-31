@@ -67,7 +67,7 @@ export default function Sidebar() {
         <div className="w-7 h-7 rounded-lg bg-primary flex items-center justify-center">
           <HardDrive className="w-4 h-4 text-primary-foreground" />
         </div>
-        <span className="font-semibold text-sm tracking-tight">NimbusHer</span>
+        <span className="font-semibold text-sm tracking-tight">MONOLITH</span>
       </div>
 
       <Separator />

@@ -1,9 +1,14 @@
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Upload } from "lucide-react";
 import { useDragDrop } from "@/hooks/useDragDrop";
 import { useDragStore } from "@/stores/dragStore";
-import { useFileStore } from "@/stores/fileStore";
 import { useJobStore } from "@/stores/jobStore";
 import { uploadFile } from "@/lib/tauri/daemon";
 import { useToast } from "@/components/ui/use-toast";
@@ -15,105 +20,105 @@ interface DropZoneProps {
   children: ReactNode;
 }
 
-/**
- * Wraps the file area and handles two kinds of drops:
- *  1. Internal cross-cloud transfers (HTML5 drag carrying `application/x-nimbusher`).
- *  2. OS file uploads — Tauri v2's webview doesn't expose local paths on the
- *     standard `File` object, so we use `onDragDropEvent`, which carries real
- *     filesystem paths, and pipe them through the `upload_file` command.
- */
 export default function DropZone({ provider, path, children }: DropZoneProps) {
+  const zone = useRef<HTMLDivElement>(null);
   const [over, setOver] = useState(false);
   const [osOver, setOsOver] = useState(false);
   const { onDrop } = useDragDrop();
-  const hover = useDragStore((s) => s.hover);
-  const refresh = useFileStore((s) => s.refresh);
-  const addJob = useJobStore((s) => s.addJob);
+  const hover = useDragStore((state) => state.hover);
+  const addJob = useJobStore((state) => state.addJob);
   const { toast } = useToast();
 
   useEffect(() => {
-    const win = getCurrentWindow();
-    const unlistenPromise = win.onDragDropEvent(async (event) => {
-      const p = event.payload;
-      if (p.type === "enter" || p.type === "over") {
-        setOsOver(true);
-      } else if (p.type === "leave") {
+    const currentWindow = getCurrentWindow();
+    let scaleFactor = window.devicePixelRatio || 1;
+    void currentWindow.scaleFactor().then((value) => {
+      scaleFactor = value;
+    });
+
+    const inside = (position: { x: number; y: number }) => {
+      const bounds = zone.current?.getBoundingClientRect();
+      if (!bounds) return false;
+      const x = position.x / scaleFactor;
+      const y = position.y / scaleFactor;
+      return x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
+    };
+
+    const unlisten = currentWindow.onDragDropEvent(async (event) => {
+      const payload = event.payload;
+      if (payload.type === "leave") {
         setOsOver(false);
-      } else if (p.type === "drop") {
-        setOsOver(false);
-        const paths = p.paths ?? [];
-        if (paths.length === 0) return;
-        let started = 0;
-        for (const localPath of paths) {
-          try {
-            const jobid = await uploadFile(localPath, provider, path);
-            addJob({
-              id: jobid,
-              type: "upload",
-              srcPath: localPath,
-              dstPath: path,
-              dstProvider: provider,
-              status: "running",
-              progress: 0,
-            });
-            started += 1;
-          } catch (err) {
-            toast({
-              variant: "destructive",
-              title: "Upload failed",
-              description: String(err),
-            });
-          }
-        }
-        if (started > 0) {
-          toast({
-            title: `Uploading ${started} file${started !== 1 ? "s" : ""} to ${provider}`,
+        return;
+      }
+      const isInside = inside(payload.position);
+      if (payload.type === "enter" || payload.type === "over") {
+        setOsOver(isInside);
+        return;
+      }
+      setOsOver(false);
+      if (!isInside || payload.paths.length === 0) return;
+
+      let started = 0;
+      for (const localPath of payload.paths) {
+        try {
+          const jobid = await uploadFile(localPath, provider, path);
+          addJob({
+            id: jobid,
+            type: "upload",
+            srcPath: localPath,
+            dstPath: path,
+            dstProvider: provider,
+            status: "running",
+            progress: 0,
           });
-          await refresh();
+          started += 1;
+        } catch (error) {
+          toast({
+            variant: "destructive",
+            title: "Upload failed",
+            description: String(error),
+          });
         }
       }
+      if (started > 0) {
+        toast({
+          title: `Uploading ${started} file${started === 1 ? "" : "s"} to ${provider}`,
+        });
+      }
     });
-    return () => {
-      void unlistenPromise.then((fn) => fn());
-    };
-  }, [provider, path, addJob, refresh, toast]);
+    return () => void unlisten.then((dispose) => dispose());
+  }, [addJob, path, provider, toast]);
 
-  // Internal cross-cloud drag (carries our custom MIME type). OS file drags do
-  // not, and are handled by onDragDropEvent above.
   const handleDragOver = useCallback(
-    (e: React.DragEvent) => {
-      if (!e.dataTransfer.types.includes("application/x-nimbusher")) return;
-      e.preventDefault();
+    (event: React.DragEvent) => {
+      if (!event.dataTransfer.types.includes("application/x-monolith")) return;
+      event.preventDefault();
       setOver(true);
-      hover(provider, e.altKey, e.clientX, e.clientY);
+      hover(provider, event.altKey, event.clientX, event.clientY);
     },
-    [provider, hover],
+    [hover, provider],
   );
-
-  const handleDragLeave = useCallback(() => setOver(false), []);
 
   const handleDrop = useCallback(
-    async (e: React.DragEvent) => {
-      if (!e.dataTransfer.types.includes("application/x-nimbusher")) return;
-      e.preventDefault();
+    async (event: React.DragEvent) => {
+      if (!event.dataTransfer.types.includes("application/x-monolith")) return;
+      event.preventDefault();
       setOver(false);
-      await onDrop({ provider, path }, e);
-      await refresh();
+      await onDrop({ provider, path }, event);
     },
-    [onDrop, provider, path, refresh],
+    [onDrop, path, provider],
   );
-
-  const showOverlay = over || osOver;
 
   return (
     <div
+      ref={zone}
       onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
+      onDragLeave={() => setOver(false)}
       onDrop={handleDrop}
       className="relative flex-1 flex flex-col"
     >
       {children}
-      {showOverlay && (
+      {(over || osOver) && (
         <div
           className={cn(
             "absolute inset-0 z-30 flex items-center justify-center pointer-events-none",

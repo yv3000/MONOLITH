@@ -4,13 +4,13 @@ import {
   requestPermission,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
-import { getJobStatus, stopJob } from "@/lib/rclone/operations";
+import { getJobStats, getJobStatus, stopJob } from "@/lib/rclone/operations";
+import { transferProgress, type RcloneStats } from "@/lib/rclone/types";
 import type { TransferJob } from "@/types/job";
 
 interface JobState {
   jobs: TransferJob[];
   polling: boolean;
-
   addJob: (job: Omit<TransferJob, "startedAt"> & { startedAt?: number }) => void;
   updateJob: (id: number, updates: Partial<TransferJob>) => void;
   removeJob: (id: number) => void;
@@ -30,7 +30,6 @@ const TYPE_VERB: Record<TransferJob["type"], string> = {
   sync: "Synced",
 };
 
-/** Fire a system notification when a transfer finishes (best-effort). */
 async function notifyJobComplete(
   job: TransferJob,
   success: boolean,
@@ -45,14 +44,15 @@ async function notifyJobComplete(
       title: success ? "Transfer complete" : "Transfer failed",
       body: success
         ? `${TYPE_VERB[job.type]} ${name}`
-        : `${name}: ${error ?? "unknown error"}`,
+        : `${name}: ${error || "unknown error"}`,
     });
-  } catch (e) {
-    console.debug("notification skipped:", e);
+  } catch (error) {
+    console.debug("notification skipped:", error);
   }
 }
 
 let pollingInterval: ReturnType<typeof setInterval> | null = null;
+let pollInFlight = false;
 
 export const useJobStore = create<JobState>((set, get) => ({
   jobs: [],
@@ -61,30 +61,35 @@ export const useJobStore = create<JobState>((set, get) => ({
   addJob: (job) =>
     set((state) => ({
       jobs: [
-        { ...job, startedAt: job.startedAt ?? Date.now() } as TransferJob,
+        {
+          ...job,
+          progress:
+            job.status === "running" && job.progress === 0 ? -1 : job.progress,
+          startedAt: job.startedAt ?? Date.now(),
+        } as TransferJob,
         ...state.jobs,
       ],
     })),
 
   updateJob: (id, updates) =>
     set((state) => ({
-      jobs: state.jobs.map((j) => (j.id === id ? { ...j, ...updates } : j)),
+      jobs: state.jobs.map((job) =>
+        job.id === id ? { ...job, ...updates } : job,
+      ),
     })),
 
   removeJob: (id) =>
-    set((state) => ({ jobs: state.jobs.filter((j) => j.id !== id) })),
+    set((state) => ({ jobs: state.jobs.filter((job) => job.id !== id) })),
 
   clearCompleted: () =>
     set((state) => ({
-      jobs: state.jobs.filter((j) => j.status === "running"),
+      jobs: state.jobs.filter((job) => job.status === "running"),
     })),
 
   startPolling: () => {
     if (pollingInterval) return;
     set({ polling: true });
-    pollingInterval = setInterval(() => {
-      void get().pollAllJobs();
-    }, 500);
+    pollingInterval = setInterval(() => void get().pollAllJobs(), 500);
   },
 
   stopPolling: () => {
@@ -96,67 +101,69 @@ export const useJobStore = create<JobState>((set, get) => ({
   },
 
   pollAllJobs: async () => {
-    const running = get().jobs.filter((j) => j.status === "running");
+    if (pollInFlight) return;
+    const running = get().jobs.filter((job) => job.status === "running");
     if (running.length === 0) return;
+    pollInFlight = true;
+    try {
+      await Promise.allSettled(
+        running.map(async (job) => {
+          try {
+            const status = await getJobStatus(job.id);
+            let stats: RcloneStats = status.progress ?? {};
+            try {
+              stats = await getJobStats(status.group ?? `job/${job.id}`);
+            } catch {
+              // Some completed/non-transfer jobs have no stats group.
+            }
 
-    await Promise.allSettled(
-      running.map(async (job) => {
-        try {
-          const status = await getJobStatus(job.id);
-          const stats = status.output?.stats ?? {};
-          const totalBytes = stats.totalBytes ?? 0;
-          const bytes = stats.bytes ?? 0;
-          const speed = stats.speed ?? 0;
+            const totalBytes = stats.totalBytes ?? 0;
+            const bytes = stats.bytes ?? 0;
+            const progress = transferProgress(
+              status.finished,
+              bytes,
+              totalBytes,
+            );
 
-          // rclone reports totalBytes=0 until it finishes scanning the source,
-          // so bytes/totalBytes shows 0% during an active transfer. Use -1 to
-          // mean "indeterminate" so the UI can render a moving bar instead.
-          const isTransferring = bytes > 0 || speed > 0;
-          const progress =
-            totalBytes > 0
-              ? Math.min(100, Math.round((bytes / totalBytes) * 100))
-              : status.finished
-                ? 100
-                : isTransferring
-                  ? -1
-                  : 0;
+            get().updateJob(job.id, {
+              status: status.finished
+                ? status.success
+                  ? "success"
+                  : "failed"
+                : "running",
+              error: status.error || undefined,
+              completedAt: status.finished ? Date.now() : undefined,
+              bytesTransferred: bytes,
+              totalBytes,
+              speed: stats.speed ?? 0,
+              eta: stats.eta ?? undefined,
+              progress,
+            });
 
-          get().updateJob(job.id, {
-            status: status.finished
-              ? status.success
-                ? "success"
-                : "failed"
-              : "running",
-            error: status.error,
-            completedAt: status.finished ? Date.now() : undefined,
-            bytesTransferred: bytes,
-            totalBytes,
-            speed,
-            eta: stats.eta ?? undefined,
-            progress,
-          });
-
-          // `job` is the pre-update snapshot (status "running"), so this fires
-          // exactly once on the running → finished transition.
-          if (status.finished) {
-            void notifyJobComplete(job, status.success, status.error);
+            if (status.finished) {
+              void notifyJobComplete(job, status.success, status.error);
+            }
+          } catch (error) {
+            console.warn(`failed to poll job ${job.id}:`, error);
           }
-        } catch (e) {
-          console.warn(`failed to poll job ${job.id}:`, e);
-        }
-      }),
-    );
+        }),
+      );
+    } finally {
+      pollInFlight = false;
+    }
   },
 
   stopTransferJob: async (id) => {
     try {
       await stopJob(id);
-    } catch (e) {
-      console.warn("stopJob failed:", e);
+      get().updateJob(id, {
+        status: "stopped",
+        completedAt: Date.now(),
+        error: undefined,
+      });
+    } catch (error) {
+      console.warn("stopJob failed:", error);
+      get().updateJob(id, { error: `Cancel failed: ${String(error)}` });
     }
-    get().updateJob(id, {
-      status: "stopped",
-      completedAt: Date.now(),
-    });
   },
 }));

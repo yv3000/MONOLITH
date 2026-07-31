@@ -1,9 +1,6 @@
 import type { RcloneAuth } from "./types";
 
-/**
- * Singleton client for the rclone RC API. Frontend talks directly to
- * `http://127.0.0.1:5572` once the Tauri backend gives us auth credentials.
- */
+/** Singleton client for the random per-session rclone RC endpoint. */
 class RcloneClient {
   private auth: RcloneAuth | null = null;
 
@@ -19,36 +16,35 @@ class RcloneClient {
     return this.auth !== null;
   }
 
-  /** POST a JSON body to `<url>/<endpoint>`. Throws on non-2xx. */
+  /** POST JSON to `<url>/<endpoint>`. Throws on non-2xx. */
   async call<T = unknown>(
     endpoint: string,
     params: Record<string, unknown> = {},
+    signal?: AbortSignal,
   ): Promise<T> {
-    if (!this.auth) {
-      throw new Error("rclone daemon not connected");
-    }
+    if (!this.auth) throw new Error("rclone daemon not connected");
     const credentials = btoa(`${this.auth.user}:${this.auth.password}`);
-    const res = await fetch(`${this.auth.url}/${endpoint}`, {
+    const response = await fetch(`${this.auth.url}/${endpoint}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Basic ${credentials}`,
       },
       body: JSON.stringify(params),
+      signal,
     });
 
-    if (!res.ok) {
-      let errMsg = `RC API ${res.status} ${res.statusText}`;
+    if (!response.ok) {
+      let message = `RC API ${response.status} ${response.statusText}`;
       try {
-        const j = (await res.json()) as { error?: string };
-        if (j.error) errMsg = j.error;
+        const body = (await response.json()) as { error?: string };
+        if (body.error) message = body.error;
       } catch {
-        /* ignore */
+        // The HTTP status remains useful when rclone returned non-JSON.
       }
-      throw new Error(errMsg);
+      throw new Error(message);
     }
-
-    return (await res.json()) as T;
+    return (await response.json()) as T;
   }
 }
 

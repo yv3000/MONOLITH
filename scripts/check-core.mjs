@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { fileRoute, rcloneServeUrl } from "../src/lib/utils/path.ts";
+import { resolveIsMove } from "../src/stores/dragStore.ts";
+
+import {
+  providerTypeFromConfig,
+  transferProgress,
+} from "../src/lib/rclone/types.ts";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+assert.equal(
+  fileRoute("my drive", "folder/report #1?.txt"),
+  "/files/my%20drive/folder/report%20%231%3F.txt",
+);
+assert.equal(
+  rcloneServeUrl(
+    "http://127.0.0.1:1234",
+    "my drive",
+    "folder/report #1?.txt",
+  ),
+  "http://127.0.0.1:1234/[my%20drive:]/folder/report%20%231%3F.txt",
+);
+assert.equal(resolveIsMove(true, false), true);
+assert.equal(resolveIsMove(true, true), false);
+assert.equal(resolveIsMove(false, false), false);
+assert.equal(
+  providerTypeFromConfig({ type: "s3", provider: "Cloudflare" }),
+  "r2",
+);
+assert.equal(
+  providerTypeFromConfig({ type: "google cloud storage" }),
+  "googlecloudstorage",
+);
+assert.equal(transferProgress(false, 0, 0), -1);
+assert.equal(transferProgress(false, 25, 100), 25);
+assert.equal(transferProgress(true, 25, 100), 100);
+
+assert.equal(resolveIsMove(false, true), true);
+
+const mimeFiles = [
+  "src/components/file-browser/DropZone.tsx",
+  "src/components/providers/ProviderCard.tsx",
+  "src/hooks/useDragDrop.ts",
+].map((path) => readFileSync(join(root, path), "utf8"));
+assert.equal(
+  mimeFiles.join("\n").match(/application\/x-monolith/g)?.length,
+  6,
+  "all six MIME producer/consumer references must move atomically",
+);
+assert.match(
+  readFileSync(join(root, "public/theme-init.js"), "utf8"),
+  /monolith-settings/,
+);
+
+const excluded = new Set([
+  ".git",
+  ".kiro",
+  "dist",
+  "node_modules",
+  "target",
+  "binaries",
+]);
+const legacy = new RegExp(["nim", "busher"].join(""), "i");
+const textExtensions = new Set([
+  ".css",
+  ".html",
+  ".json",
+  ".md",
+  ".mjs",
+  ".rs",
+  ".toml",
+  ".ts",
+  ".tsx",
+  ".xml",
+]);
+const failures = [];
+function walk(directory) {
+  for (const name of readdirSync(directory)) {
+    if (excluded.has(name)) continue;
+    const path = join(directory, name);
+    if (statSync(path).isDirectory()) {
+      walk(path);
+      continue;
+    }
+    const extension = name.slice(name.lastIndexOf("."));
+    if (textExtensions.has(extension) && legacy.test(readFileSync(path, "utf8"))) {
+      failures.push(path.slice(root.length + 1));
+    }
+  }
+}
+walk(root);
+assert.deepEqual(failures, [], `legacy branding remains in: ${failures.join(", ")}`);
+console.log("MONOLITH focused checks passed");

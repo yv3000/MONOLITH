@@ -64,7 +64,7 @@ export default function RemoveProviderModal() {
             Disconnect {payload.id}?
           </DialogTitle>
           <DialogDescription>
-            This removes the connection from NimbusHer. Your files in{" "}
+            This removes the connection from MONOLITH. Your files in{" "}
             <strong>{payload.id}</strong> are not deleted.
           </DialogDescription>
         </DialogHeader>

@@ -10,10 +10,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useUIStore } from "@/stores/uiStore";
-import { useFileStore } from "@/stores/fileStore";
 import { useJobStore } from "@/stores/jobStore";
 import { useToast } from "@/components/ui/use-toast";
-import { moveFile } from "@/lib/rclone/operations";
+import { moveEntry } from "@/lib/rclone/operations";
 import { dirname, joinPath } from "@/lib/utils/path";
 import type { RcloneFile } from "@/lib/rclone/types";
 
@@ -24,15 +23,13 @@ interface Payload {
 }
 
 export default function RenameModal() {
-  const activeModal = useUIStore((s) => s.activeModal);
-  const payload = useUIStore((s) => s.modalPayload as Payload | undefined);
-  const closeModal = useUIStore((s) => s.closeModal);
-  const refresh = useFileStore((s) => s.refresh);
-  const addJob = useJobStore((s) => s.addJob);
+  const activeModal = useUIStore((state) => state.activeModal);
+  const payload = useUIStore((state) => state.modalPayload as Payload | undefined);
+  const closeModal = useUIStore((state) => state.closeModal);
+  const addJob = useJobStore((state) => state.addJob);
   const { toast } = useToast();
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
-
   const open = activeModal === "rename" && !!payload;
 
   useEffect(() => {
@@ -40,38 +37,37 @@ export default function RenameModal() {
   }, [open, payload]);
 
   const submit = async () => {
-    if (!payload || !newName.trim() || newName === payload.file.Name) {
+    if (!payload || !newName.trim() || newName.trim() === payload.file.Name) {
       closeModal();
       return;
     }
     setBusy(true);
     try {
-      const parent = dirname(payload.path);
-      const dst = joinPath(parent, newName.trim());
-      const jobid = await moveFile(
+      const destination = joinPath(dirname(payload.path), newName.trim());
+      const jobid = await moveEntry(
         payload.provider,
         payload.path,
         payload.provider,
-        dst,
+        destination,
+        payload.file.IsDir,
       );
       addJob({
         id: jobid,
         type: "move",
         srcPath: payload.path,
-        dstPath: dst,
+        dstPath: destination,
         srcProvider: payload.provider,
         dstProvider: payload.provider,
         status: "running",
         progress: 0,
       });
       toast({ title: "Renaming…" });
-      await refresh();
       closeModal();
-    } catch (e) {
+    } catch (error) {
       toast({
         variant: "destructive",
         title: "Rename failed",
-        description: String(e),
+        description: String(error),
       });
     } finally {
       setBusy(false);
@@ -79,16 +75,16 @@ export default function RenameModal() {
   };
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && closeModal()}>
+    <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && closeModal()}>
       <DialogContent className="max-w-sm">
         <DialogHeader>
           <DialogTitle>Rename</DialogTitle>
         </DialogHeader>
         <Input
           value={newName}
-          onChange={(e) => setNewName(e.target.value)}
+          onChange={(event) => setNewName(event.target.value)}
           autoFocus
-          onKeyDown={(e) => e.key === "Enter" && void submit()}
+          onKeyDown={(event) => event.key === "Enter" && void submit()}
         />
         <DialogFooter>
           <Button variant="outline" onClick={closeModal} disabled={busy}>

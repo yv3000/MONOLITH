@@ -5,7 +5,6 @@ export interface RcloneAuth {
   password: string;
 }
 
-/** Single file/dir entry returned by `operations/list`. */
 export interface RcloneFile {
   ID?: string;
   IsDir: boolean;
@@ -23,7 +22,6 @@ export interface ListResponse {
   list: RcloneFile[];
 }
 
-/** Result of `operations/about` — total/used/free in bytes (fields may be absent). */
 export interface AboutResponse {
   total?: number;
   used?: number;
@@ -33,22 +31,21 @@ export interface AboutResponse {
   objects?: number;
 }
 
-/** Job status response from `job/status`. */
 export interface RcloneJobStatus {
   id: number;
   group?: string;
+  executeId?: string;
   startTime: string;
   endTime?: string;
   duration?: number;
   finished: boolean;
   success: boolean;
   error?: string;
-  output?: {
-    stats?: RcloneStats;
-  };
+  output?: unknown;
+  /** Present on some rclone operations/versions; core/stats is the fallback. */
+  progress?: RcloneStats;
 }
 
-/** Transfer stats nested inside job output (snake_case shape varies, RC uses camelCase). */
 export interface RcloneStats {
   bytes?: number;
   totalBytes?: number;
@@ -64,7 +61,32 @@ export interface RcloneStats {
 
 export interface JobListResponse {
   jobids: number[];
-  executeId?: number[];
+  executeId?: string;
+  runningIds?: number[];
+  finishedIds?: number[];
 }
 
 export type JobStatus = "running" | "success" | "failed" | "stopped";
+
+
+/** Convert rclone backend config into MONOLITH's first-class logical type. */
+export function providerTypeFromConfig(config: Record<string, string>): string {
+  if (config.type === "s3" && config.provider?.toLowerCase() === "cloudflare") {
+    return "r2";
+  }
+  if (config.type === "google cloud storage" || config.type === "gcs") {
+    return "googlecloudstorage";
+  }
+  return config.type;
+}
+
+/** -1 means an unfinished job is still scanning and has no known total. */
+export function transferProgress(
+  finished: boolean,
+  bytes: number,
+  totalBytes: number,
+): number {
+  if (finished) return 100;
+  if (totalBytes <= 0) return -1;
+  return Math.min(100, Math.round((bytes / totalBytes) * 100));
+}

@@ -1,64 +1,77 @@
-use crate::rclone::daemon::{get_rclone_binary_path, RcloneRcAuth};
+use crate::rclone::daemon::{get_rclone_binary_path, RcloneRcState};
 use crate::rclone::rc_client::RcClient;
 use serde_json::{json, Value};
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 fn get_client(app: &AppHandle) -> Result<RcClient, String> {
     let auth = app
-        .try_state::<RcloneRcAuth>()
+        .state::<RcloneRcState>()
+        .get()
         .ok_or_else(|| "rclone daemon not running".to_string())?;
     Ok(RcClient::new(&auth.url, &auth.user, &auth.password))
 }
 
-#[tauri::command]
-pub async fn list_providers(app: AppHandle) -> Result<Vec<String>, String> {
-    let client = get_client(&app)?;
-    client.list_remotes().await.map_err(|e| e.to_string())
+async fn ensure_remote_available(client: &RcClient, remote_name: &str) -> Result<(), String> {
+    if remote_name.trim().is_empty() {
+        return Err("remote name cannot be empty".to_string());
+    }
+    let remotes = client.list_remotes().await.map_err(|e| e.to_string())?;
+    if remotes.iter().any(|remote| remote == remote_name) {
+        return Err(format!(
+            "A cloud named `{remote_name}` already exists. Choose a different remote name."
+        ));
+    }
+    Ok(())
+}
+
+/// Map first-class UI names to rclone's registered backend names/defaults.
+fn normalize_key_provider(
+    provider_type: &str,
+    mut parameters: Value,
+) -> Result<(String, Value), String> {
+    let values = parameters
+        .as_object_mut()
+        .ok_or_else(|| "provider parameters must be an object".to_string())?;
+    match provider_type {
+        "r2" => {
+            values.insert("provider".to_string(), json!("Cloudflare"));
+            values
+                .entry("region".to_string())
+                .or_insert_with(|| json!("auto"));
+            Ok(("s3".to_string(), parameters))
+        }
+        "googlecloudstorage" => Ok(("google cloud storage".to_string(), parameters)),
+        _ => Ok((provider_type.to_string(), parameters)),
+    }
 }
 
 #[tauri::command]
-pub async fn remove_provider(
-    app: AppHandle,
-    remote_name: String,
-) -> Result<bool, String> {
-    let client = get_client(&app)?;
-    client
+pub async fn list_providers(app: AppHandle) -> Result<Vec<String>, String> {
+    get_client(&app)?
+        .list_remotes()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn remove_provider(app: AppHandle, remote_name: String) -> Result<bool, String> {
+    get_client(&app)?
         .config_delete(&remote_name)
         .await
         .map_err(|e| e.to_string())?;
-
-    // Reload config so the running daemon drops the remote from its in-memory
-    // view immediately (otherwise it lingers in config/listremotes until restart).
-    let _ = client.config_reload().await;
-
     Ok(true)
 }
 
 #[tauri::command]
-pub async fn get_provider_config(
-    app: AppHandle,
-    remote_name: String,
-) -> Result<Value, String> {
-    let client = get_client(&app)?;
-    client
+pub async fn get_provider_config(app: AppHandle, remote_name: String) -> Result<Value, String> {
+    get_client(&app)?
         .config_get(&remote_name)
         .await
         .map_err(|e| e.to_string())
 }
 
-/// Extract the token JSON emitted by `rclone authorize`. rclone prints a block
-/// like:
-///
-/// ```text
-/// Paste the following into your remote machine --->
-/// {"access_token":"...","refresh_token":"...","expiry":"..."}
-/// <---End paste
-/// ```
-///
-/// The wording around the arrows changed across versions (`<--- End paste` vs
-/// `<---End paste`) and newer versions print to STDERR, so callers must pass
-/// combined stdout+stderr. We first try to slice between the `--->`/`<---`
-/// arrows, then fall back to grabbing the outermost `{...}` JSON object.
+/// Extract the token JSON emitted by `rclone authorize`.
 fn parse_authorize_token(combined: &str) -> Option<String> {
     if let Some(start) = combined.find("--->") {
         let after = &combined[start + 4..];
@@ -67,96 +80,78 @@ fn parse_authorize_token(combined: &str) -> Option<String> {
             if candidate.starts_with('{') && candidate.ends_with('}') {
                 return Some(candidate.to_string());
             }
-            // Arrows present but the slice wasn't clean JSON — scan the
-            // post-arrow region for the outermost brace pair.
-            if let (Some(js), Some(je)) = (after.find('{'), after.rfind('}')) {
-                if js <= je {
-                    return Some(after[js..=je].trim().to_string());
+            if let (Some(json_start), Some(json_end)) = (after.find('{'), after.rfind('}')) {
+                if json_start <= json_end {
+                    return Some(after[json_start..=json_end].trim().to_string());
                 }
             }
         }
     }
-    // No arrows at all — grab the outermost JSON object anywhere in the output.
-    let js = combined.find('{')?;
-    let je = combined.rfind('}')?;
-    if js <= je {
-        Some(combined[js..=je].trim().to_string())
-    } else {
-        None
-    }
+    let json_start = combined.find('{')?;
+    let json_end = combined.rfind('}')?;
+    (json_start <= json_end).then(|| combined[json_start..=json_end].trim().to_string())
 }
 
-/// Add an OAuth-based provider (Google Drive, Dropbox, OneDrive, Box, pCloud).
-///
-/// Flow:
-/// 1. Spawn `rclone authorize <type>` — opens the system browser, runs a local
-///    callback server, and prints the resulting token JSON (stdout *or* stderr
-///    depending on the rclone version).
-/// 2. Parse the token from combined stdout+stderr.
-/// 3. Register the remote via `config/create` with `{type, token}`, then
-///    `config/reload` so the daemon serves it immediately.
 #[tauri::command]
 pub async fn add_provider_oauth(
     app: AppHandle,
     provider_type: String,
     remote_name: String,
 ) -> Result<Value, String> {
+    let client = get_client(&app)?;
+    ensure_remote_available(&client, &remote_name).await?;
     let binary = get_rclone_binary_path(&app).map_err(|e| e.to_string())?;
 
-    let mut cmd = tokio::process::Command::new(&binary);
-    cmd.args(["authorize", &provider_type]);
-
-    // Hide the helper console window on Windows. (tokio's Command exposes
-    // `creation_flags` directly, so no trait import is needed here.)
+    let mut command = tokio::process::Command::new(binary);
+    command
+        .args(["authorize", &provider_type])
+        .kill_on_drop(true);
     #[cfg(target_os = "windows")]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        command.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let output = cmd
-        .output()
+    let output = tokio::time::timeout(Duration::from_secs(5 * 60), command.output())
         .await
-        .map_err(|e| format!("failed to spawn rclone authorize: {e}"))?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let combined = format!("{stdout}\n{stderr}");
+        .map_err(|_| {
+            "OAuth authorization timed out after 5 minutes. Close the browser window and try again."
+                .to_string()
+        })?
+        .map_err(|e| format!("failed to start rclone authorize: {e}"))?;
 
     if !output.status.success() {
         return Err(format!(
-            "rclone authorize failed ({}).\nstdout:\n{stdout}\nstderr:\n{stderr}",
+            "OAuth authorization was not completed ({}). Close the browser window and try again.",
             output.status
         ));
     }
 
-    let token = parse_authorize_token(&combined).ok_or_else(|| {
-        format!(
-            "could not parse OAuth token from rclone output.\nstdout:\n{stdout}\nstderr:\n{stderr}"
-        )
-    })?;
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let token = parse_authorize_token(&combined)
+        .ok_or_else(|| "rclone completed OAuth but returned no valid token".to_string())?;
+    let parsed: Value = serde_json::from_str(&token)
+        .map_err(|_| "rclone returned malformed OAuth token JSON".to_string())?;
+    if !parsed.is_object() {
+        return Err("rclone returned malformed OAuth token JSON".to_string());
+    }
 
-    // Register remote in the running daemon (also persists to rclone.conf).
-    let client = get_client(&app)?;
-    let resp = client
+    let response = client
         .config_create(&remote_name, &provider_type, json!({ "token": token }))
         .await
         .map_err(|e| e.to_string())?;
 
-    // Hot-reload so the daemon serves the new remote without a restart.
-    let _ = client.config_reload().await;
-
     Ok(json!({
         "success": true,
         "remote": remote_name,
-        "response": resp,
+        "response": response,
     }))
 }
 
-/// Add a key-based provider (S3, B2, R2, FTP, SFTP, WebDAV, etc.).
-///
-/// `parameters` is a JSON object with provider-specific fields (e.g.
-/// `{"access_key_id":"...","secret_access_key":"...","region":"us-east-1"}`).
 #[tauri::command]
 pub async fn add_provider_keys(
     app: AppHandle,
@@ -165,14 +160,43 @@ pub async fn add_provider_keys(
     parameters: Value,
 ) -> Result<Value, String> {
     let client = get_client(&app)?;
-    let resp = client
-        .config_create(&remote_name, &provider_type, parameters)
+    ensure_remote_available(&client, &remote_name).await?;
+    let (backend, parameters) = normalize_key_provider(&provider_type, parameters)?;
+    client
+        .config_create(&remote_name, &backend, parameters)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())
+}
 
-    // Hot-reload so the running daemon serves the new remote immediately
-    // without requiring an app restart (same as add_provider_oauth).
-    let _ = client.config_reload().await;
+#[cfg(test)]
+mod tests {
+    use super::{normalize_key_provider, parse_authorize_token};
+    use serde_json::json;
 
-    Ok(resp)
+    #[test]
+    fn parses_authorize_output_variants() {
+        let spaced = "Paste --->\n{\"access_token\":\"one\"}\n<--- End paste";
+        let compact = "noise {\"access_token\":\"two\"} tail";
+        assert_eq!(
+            parse_authorize_token(spaced).as_deref(),
+            Some("{\"access_token\":\"one\"}")
+        );
+        assert_eq!(
+            parse_authorize_token(compact).as_deref(),
+            Some("{\"access_token\":\"two\"}")
+        );
+    }
+
+    #[test]
+    fn maps_logical_r2_and_gcs_types() {
+        let (r2_type, r2) =
+            normalize_key_provider("r2", json!({ "endpoint": "example" })).expect("normalize r2");
+        assert_eq!(r2_type, "s3");
+        assert_eq!(r2["provider"], "Cloudflare");
+        assert_eq!(r2["region"], "auto");
+
+        let (gcs_type, _) =
+            normalize_key_provider("googlecloudstorage", json!({})).expect("normalize gcs");
+        assert_eq!(gcs_type, "google cloud storage");
+    }
 }

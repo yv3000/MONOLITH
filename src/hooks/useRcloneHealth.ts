@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import rcloneClient from "@/lib/rclone/client";
 import { useRcloneStore } from "@/stores/rcloneStore";
 
-/** Polls rclone `/rc/noop` every 3s; flips `isRunning` if connection drops. */
+/** Polls rclone `/rc/noopauth` every 3s and reports connection loss. */
 export function useRcloneHealth(intervalMs = 3000): void {
   const setRunning = useRcloneStore((s) => s.setRunning);
   const setError = useRcloneStore((s) => s.setError);
@@ -14,7 +14,7 @@ export function useRcloneHealth(intervalMs = 3000): void {
     let cancelled = false;
     const tick = async () => {
       try {
-        await rcloneClient.call("rc/noop");
+        await rcloneClient.call("rc/noopauth");
         if (!cancelled) {
           setRunning(true);
           setError(null);

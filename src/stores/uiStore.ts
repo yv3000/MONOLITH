@@ -53,7 +53,7 @@ export const useUIStore = create<UIState>()(
       closeModal: () => set({ activeModal: null, modalPayload: undefined }),
     }),
     {
-      name: "nimbusher-ui",
+      name: "monolith-ui",
       partialize: (s) => ({
         sidebarCollapsed: s.sidebarCollapsed,
         jobPanelOpen: s.jobPanelOpen,

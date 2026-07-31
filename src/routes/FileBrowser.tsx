@@ -1,8 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useParams } from "react-router-dom";
 import { useFileStore } from "@/stores/fileStore";
 import { useProviderStore } from "@/stores/providerStore";
 import { useJobStore } from "@/stores/jobStore";
+import { useSettingsStore } from "@/stores/settingsStore";
 import FileToolbar from "@/components/file-browser/FileToolbar";
 import FileBreadcrumb from "@/components/file-browser/FileBreadcrumb";
 import FileList from "@/components/file-browser/FileList";
@@ -14,46 +15,47 @@ import { Skeleton } from "@/components/ui/skeleton";
 export default function FileBrowser() {
   const params = useParams();
   const provider = params.provider ?? "";
-  // splat path: react-router gives `*` param for trailing wildcard
   const path = (params["*"] as string | undefined) ?? "";
-
-  const files = useFileStore((s) => s.files);
-  const loading = useFileStore((s) => s.loading);
-  const error = useFileStore((s) => s.error);
-  const navigate = useFileStore((s) => s.navigate);
-  const refresh = useFileStore((s) => s.refresh);
-  const viewMode = useFileStore((s) => s.viewMode);
-  const searchQuery = useFileStore((s) => s.searchQuery);
-  const providers = useProviderStore((s) => s.providers);
-  const jobs = useJobStore((s) => s.jobs);
+  const files = useFileStore((state) => state.files);
+  const loading = useFileStore((state) => state.loading);
+  const error = useFileStore((state) => state.error);
+  const navigate = useFileStore((state) => state.navigate);
+  const refresh = useFileStore((state) => state.refresh);
+  const viewMode = useFileStore((state) => state.viewMode);
+  const searchQuery = useFileStore((state) => state.searchQuery);
+  const showHidden = useSettingsStore((state) => state.showHidden);
+  const providers = useProviderStore((state) => state.providers);
+  const jobs = useJobStore((state) => state.jobs);
 
   useEffect(() => {
     if (provider) void navigate(provider, path);
-  }, [provider, path, navigate]);
+  }, [navigate, path, provider]);
 
-  // FEATURE 5: refresh the current listing when a transfer finishes, so newly
-  // uploaded/moved/copied files appear without a manual refresh. Track which
-  // jobs we've already reacted to so each completion triggers at most one fetch.
-  const refreshedRef = useRef<Set<number>>(new Set());
+  const refreshed = useRef<Set<number>>(new Set());
   useEffect(() => {
-    const newlyDone = jobs.filter(
-      (j) =>
-        (j.status === "success" || j.status === "stopped") &&
-        j.completedAt != null &&
-        !refreshedRef.current.has(j.id),
+    const completed = jobs.filter(
+      (job) =>
+        (job.status === "success" || job.status === "stopped") &&
+        job.completedAt != null &&
+        !refreshed.current.has(job.id),
     );
-    if (newlyDone.length > 0) {
-      newlyDone.forEach((j) => refreshedRef.current.add(j.id));
+    if (completed.length > 0) {
+      completed.forEach((job) => refreshed.current.add(job.id));
       if (provider) void refresh();
     }
   }, [jobs, provider, refresh]);
 
-  if (!provider && providers.length === 0) {
-    return <EmptyState type="no-clouds" />;
-  }
-  if (!provider) {
-    return <EmptyState type="select-cloud" />;
-  }
+  const visibleFiles = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return files.filter(
+      (file) =>
+        (showHidden || !file.Name.startsWith(".")) &&
+        (!query || file.Name.toLowerCase().includes(query)),
+    );
+  }, [files, searchQuery, showHidden]);
+
+  if (!provider && providers.length === 0) return <EmptyState type="no-clouds" />;
+  if (!provider) return <EmptyState type="select-cloud" />;
 
   return (
     <DropZone provider={provider} path={path}>
@@ -63,20 +65,20 @@ export default function FileBrowser() {
 
         {loading ? (
           <div className="space-y-2">
-            {Array.from({ length: 8 }).map((_, i) => (
-              <Skeleton key={i} className="h-10 w-full" />
+            {Array.from({ length: 8 }).map((_, index) => (
+              <Skeleton key={index} className="h-10 w-full" />
             ))}
           </div>
         ) : error ? (
           <EmptyState type="error" message={error} />
-        ) : files.length === 0 ? (
+        ) : files.length === 0 || (visibleFiles.length === 0 && !searchQuery) ? (
           <EmptyState type="empty-folder" />
-        ) : viewMode === "list" ? (
-          <FileList files={files} provider={provider} currentPath={path} />
-        ) : searchQuery && files.length === 0 ? (
+        ) : visibleFiles.length === 0 ? (
           <EmptyState type="no-results" />
+        ) : viewMode === "list" ? (
+          <FileList files={visibleFiles} provider={provider} currentPath={path} />
         ) : (
-          <FileGrid files={files} provider={provider} currentPath={path} />
+          <FileGrid files={visibleFiles} provider={provider} currentPath={path} />
         )}
       </div>
     </DropZone>

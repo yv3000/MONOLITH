@@ -55,7 +55,7 @@ function Onboarding() {
         <Cloud className="h-10 w-10 text-primary" />
       </div>
       <h2 className="text-2xl font-semibold tracking-tight">
-        Welcome to NimbusHer
+        Welcome to MONOLITH
       </h2>
       <p className="text-sm text-muted-foreground mt-2 max-w-sm">
         One window for every cloud. Connect your first cloud to browse, upload,

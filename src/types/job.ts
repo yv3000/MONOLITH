@@ -17,7 +17,7 @@ export interface TransferJob {
   srcProvider?: string;
   dstProvider?: string;
   status: JobStatus;
-  progress: number; // 0..100
+  progress: number; // -1 = indeterminate, otherwise 0..100
   speed?: number; // bytes/sec
   eta?: number; // seconds
   bytesTransferred?: number;

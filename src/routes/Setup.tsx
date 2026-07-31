@@ -4,12 +4,12 @@ import { Button } from "@/components/ui/button";
 import { useRcloneStore } from "@/stores/rcloneStore";
 import { startDaemon } from "@/lib/tauri/daemon";
 
-/** Shown when rclone daemon failed to start (missing binary, port conflict, etc). */
 export default function Setup() {
-  const error = useRcloneStore((s) => s.error);
-  const setError = useRcloneStore((s) => s.setError);
-  const setRunning = useRcloneStore((s) => s.setRunning);
-  const setConnecting = useRcloneStore((s) => s.setConnecting);
+  const error = useRcloneStore((state) => state.error);
+  const setError = useRcloneStore((state) => state.setError);
+  const setRunning = useRcloneStore((state) => state.setRunning);
+  const setConnecting = useRcloneStore((state) => state.setConnecting);
+  const setAuth = useRcloneStore((state) => state.setAuth);
   const [retrying, setRetrying] = useState(false);
 
   const retry = async () => {
@@ -17,10 +17,15 @@ export default function Setup() {
     setError(null);
     setConnecting(true);
     try {
-      await startDaemon();
+      const result = await startDaemon();
+      setAuth({
+        url: result.url,
+        user: result.user,
+        password: result.password,
+      });
       setRunning(true);
-    } catch (e) {
-      setError(String(e));
+    } catch (reason) {
+      setError(String(reason));
     } finally {
       setConnecting(false);
       setRetrying(false);
@@ -35,8 +40,8 @@ export default function Setup() {
         </div>
         <h1 className="text-xl font-semibold">rclone daemon not running</h1>
         <p className="text-sm text-muted-foreground">
-          NimbusHer needs the bundled rclone binary to function. Make sure
-          you've placed the binary for your platform in{" "}
+          MONOLITH needs the bundled rclone binary to function. Make sure you
+          have placed the binary for your platform in{" "}
           <code className="text-xs px-1.5 py-0.5 rounded bg-muted">
             src-tauri/binaries/
           </code>

@@ -1,12 +1,13 @@
 {
-  "name": "nimbusher",
+  "name": "monolith",
   "private": true,
   "version": "1.0.0",
-  "description": "NimbusHer — Unified Multi-Cloud Storage Manager (Tauri v2 + React 19 + rclone)",
+  "description": "MONOLITH — Unified Multi-Cloud Storage Manager (Tauri v2 + React 19 + rclone)",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "check": "node scripts/check-core.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",

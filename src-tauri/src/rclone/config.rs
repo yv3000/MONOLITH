@@ -1,7 +1,7 @@
 //! rclone.conf path resolution + direct on-disk read/write helpers.
 //!
 //! Reserved utilities. The app currently creates/edits remotes through the
-//! rclone RC API (`config/create`, `config/delete`, `config/reload`), so these
+//! rclone RC API (`config/create`, `config/delete`), so these
 //! direct-file helpers aren't wired into a command yet; `allow(dead_code)`
 //! keeps the module warning-free until a direct-edit feature needs them.
 #![allow(dead_code)]
@@ -12,9 +12,9 @@ use tauri::{AppHandle, Manager};
 
 /// Resolve the path to `rclone.conf` inside the app data directory.
 ///
-/// - Windows: `%APPDATA%\app.nimbusher\rclone.conf`
-/// - macOS:   `~/Library/Application Support/app.nimbusher/rclone.conf`
-/// - Linux:   `~/.local/share/app.nimbusher/rclone.conf` (or `$XDG_DATA_HOME`)
+/// - Windows: `%APPDATA%\app.monolith\rclone.conf`
+/// - macOS:   `~/Library/Application Support/app.monolith/rclone.conf`
+/// - Linux:   `~/.local/share/app.monolith/rclone.conf` (or `$XDG_DATA_HOME`)
 pub fn rclone_conf_path(app: &AppHandle) -> Result<PathBuf> {
     let dir = app.path().app_data_dir()?;
     std::fs::create_dir_all(&dir).ok();

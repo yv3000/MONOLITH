@@ -14,16 +14,24 @@ import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/components/ui/use-toast";
 import { useProviderStore, PROVIDER_META } from "@/stores/providerStore";
 import { providerColor } from "@/lib/utils/colors";
-import {
-  addProviderKeys,
-  addProviderOAuth,
-} from "@/lib/tauri/daemon";
+import { addProviderKeys, addProviderOAuth } from "@/lib/tauri/daemon";
 import ProviderIcon from "./ProviderIcon";
 
 const PROVIDERS_LIST = [
-  "drive", "dropbox", "onedrive", "box", "pcloud",
-  "s3", "b2", "r2", "azureblob", "googlecloudstorage",
-  "mega", "sftp", "ftp", "webdav",
+  "drive",
+  "dropbox",
+  "onedrive",
+  "box",
+  "pcloud",
+  "s3",
+  "b2",
+  "r2",
+  "azureblob",
+  "googlecloudstorage",
+  "mega",
+  "sftp",
+  "ftp",
+  "webdav",
 ] as const;
 
 type AuthMethod = "oauth" | "keys" | "password" | "url";
@@ -32,8 +40,10 @@ interface AddProviderModalProps {
   children: ReactNode;
 }
 
-/** Per-backend key-input config for non-OAuth providers. */
-const KEY_FIELDS: Record<string, Array<{ name: string; label: string; type?: "text" | "password" }>> = {
+const KEY_FIELDS: Record<
+  string,
+  Array<{ name: string; label: string; type?: "text" | "password" }>
+> = {
   s3: [
     { name: "provider", label: "Provider (e.g. AWS, Wasabi)" },
     { name: "access_key_id", label: "Access Key ID" },
@@ -89,8 +99,11 @@ export default function AddProviderModal({ children }: AddProviderModalProps) {
   const [remoteName, setRemoteName] = useState("");
   const [keyValues, setKeyValues] = useState<Record<string, string>>({});
   const [connecting, setConnecting] = useState(false);
-  const fetchProviders = useProviderStore((s) => s.fetchProviders);
+  const [oauthCancelHelp, setOauthCancelHelp] = useState(false);
+  const fetchProviders = useProviderStore((state) => state.fetchProviders);
   const { toast } = useToast();
+  const meta = selected ? PROVIDER_META[selected] : undefined;
+  const isOauth = meta?.auth === "oauth";
 
   const reset = () => {
     setStep("pick");
@@ -98,47 +111,48 @@ export default function AddProviderModal({ children }: AddProviderModalProps) {
     setRemoteName("");
     setKeyValues({});
     setConnecting(false);
+    setOauthCancelHelp(false);
   };
 
   const close = () => {
     setOpen(false);
-    setTimeout(reset, 200);
+    window.setTimeout(reset, 200);
   };
 
-  const onPick = (type: string) => {
-    setSelected(type);
-    setRemoteName(type);
-    setStep("configure");
+  const showOauthCancelHelp = () => {
+    setOauthCancelHelp(true);
+    toast({
+      title: "Cancel OAuth in your browser",
+      description:
+        "Close the authorization browser window. MONOLITH stops waiting after five minutes; then you can retry.",
+    });
   };
 
   const handleConnect = async () => {
     if (!selected || !remoteName.trim()) return;
     setConnecting(true);
+    setOauthCancelHelp(false);
     try {
-      const meta = PROVIDER_META[selected];
       const auth: AuthMethod = meta?.auth ?? "keys";
-
       if (auth === "oauth") {
         await addProviderOAuth(selected, remoteName.trim());
       } else {
-        // Strip empty values so rclone uses defaults
-        const params = Object.fromEntries(
-          Object.entries(keyValues).filter(([, v]) => v.trim() !== ""),
+        const parameters = Object.fromEntries(
+          Object.entries(keyValues).filter(([, value]) => value.trim() !== ""),
         );
-        await addProviderKeys(selected, remoteName.trim(), params);
+        await addProviderKeys(selected, remoteName.trim(), parameters);
       }
-
       toast({
         title: "Cloud connected",
         description: `${meta?.name ?? selected} added successfully.`,
       });
       await fetchProviders();
       close();
-    } catch (e) {
+    } catch (error) {
       toast({
         variant: "destructive",
         title: "Connection failed",
-        description: String(e),
+        description: String(error),
       });
     } finally {
       setConnecting(false);
@@ -146,27 +160,32 @@ export default function AddProviderModal({ children }: AddProviderModalProps) {
   };
 
   const fields = selected ? KEY_FIELDS[selected] ?? [] : [];
-  const meta = selected ? PROVIDER_META[selected] : undefined;
 
   return (
     <Dialog
       open={open}
-      onOpenChange={(o) => {
-        setOpen(o);
-        if (!o) setTimeout(reset, 200);
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && connecting && isOauth) {
+          showOauthCancelHelp();
+          return;
+        }
+        setOpen(nextOpen);
+        if (!nextOpen) window.setTimeout(reset, 200);
       }}
     >
       <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle>
-            {step === "pick" ? "Connect Cloud Storage" : `Connect ${meta?.name ?? selected}`}
+            {step === "pick"
+              ? "Connect Cloud Storage"
+              : `Connect ${meta?.name ?? selected}`}
           </DialogTitle>
           {step === "configure" && (
             <DialogDescription>
-              {meta?.auth === "oauth"
-                ? "Your browser will open to authorize. The app stores tokens locally."
-                : "Enter your credentials. Stored locally in rclone.conf, never sent to us."}
+              {isOauth
+                ? "Your browser will open to authorize. Tokens stay in your local rclone.conf."
+                : "Enter your credentials. They stay in your local rclone.conf."}
             </DialogDescription>
           )}
         </DialogHeader>
@@ -174,19 +193,27 @@ export default function AddProviderModal({ children }: AddProviderModalProps) {
         {step === "pick" && (
           <div className="grid grid-cols-3 gap-2 pt-2 max-h-[60vh] overflow-y-auto">
             {PROVIDERS_LIST.map((type) => {
-              const m = PROVIDER_META[type]!;
+              const provider = PROVIDER_META[type];
               return (
                 <button
                   key={type}
-                  onClick={() => onPick(type)}
+                  onClick={() => {
+                    setSelected(type);
+                    setRemoteName(type);
+                    setStep("configure");
+                  }}
                   className="flex flex-col items-center gap-2 p-3 rounded-lg border border-border hover:bg-accent transition-colors"
                 >
-                  <ProviderIcon icon={m.icon} color={providerColor(type)} size={36} />
+                  <ProviderIcon
+                    icon={provider.icon}
+                    color={providerColor(type)}
+                    size={36}
+                  />
                   <span className="text-xs font-medium text-center leading-tight">
-                    {m.name}
+                    {provider.name}
                   </span>
                   <Badge variant="outline" className="text-[10px] py-0">
-                    {m.auth}
+                    {provider.auth}
                   </Badge>
                 </button>
               );
@@ -200,8 +227,10 @@ export default function AddProviderModal({ children }: AddProviderModalProps) {
               <label className="text-sm font-medium">Remote name</label>
               <Input
                 value={remoteName}
-                onChange={(e) =>
-                  setRemoteName(e.target.value.replace(/\s+/g, "-").toLowerCase())
+                onChange={(event) =>
+                  setRemoteName(
+                    event.target.value.replace(/\s+/g, "-").toLowerCase(),
+                  )
                 }
                 placeholder="e.g. my-google-drive"
               />
@@ -212,14 +241,17 @@ export default function AddProviderModal({ children }: AddProviderModalProps) {
 
             {fields.length > 0 && (
               <div className="space-y-3 max-h-[40vh] overflow-y-auto pr-1">
-                {fields.map((f) => (
-                  <div key={f.name} className="space-y-1">
-                    <label className="text-sm font-medium">{f.label}</label>
+                {fields.map((field) => (
+                  <div key={field.name} className="space-y-1">
+                    <label className="text-sm font-medium">{field.label}</label>
                     <Input
-                      type={f.type ?? "text"}
-                      value={keyValues[f.name] ?? ""}
-                      onChange={(e) =>
-                        setKeyValues((v) => ({ ...v, [f.name]: e.target.value }))
+                      type={field.type ?? "text"}
+                      value={keyValues[field.name] ?? ""}
+                      onChange={(event) =>
+                        setKeyValues((values) => ({
+                          ...values,
+                          [field.name]: event.target.value,
+                        }))
                       }
                       autoComplete="off"
                     />
@@ -228,14 +260,25 @@ export default function AddProviderModal({ children }: AddProviderModalProps) {
               </div>
             )}
 
+            {oauthCancelHelp && (
+              <p className="rounded-md border border-border bg-muted/50 p-2 text-xs text-muted-foreground" role="status">
+                Close the browser authorization window. This attempt times out
+                after five minutes; retry after the failure message appears.
+              </p>
+            )}
+
             <div className="flex gap-2">
               <Button
                 variant="outline"
-                onClick={() => setStep("pick")}
+                onClick={() =>
+                  connecting && isOauth
+                    ? showOauthCancelHelp()
+                    : setStep("pick")
+                }
                 className="flex-1"
-                disabled={connecting}
+                disabled={connecting && !isOauth}
               >
-                Back
+                {connecting && isOauth ? "Cancel OAuth" : "Back"}
               </Button>
               <Button
                 onClick={handleConnect}

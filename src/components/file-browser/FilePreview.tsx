@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { fileCategory } from "@/lib/utils/mime";
+import { format } from "date-fns";
+import { Skeleton } from "@/components/ui/skeleton";
 import rcloneClient from "@/lib/rclone/client";
 import type { RcloneFile } from "@/lib/rclone/types";
-import { Skeleton } from "@/components/ui/skeleton";
+import { fileCategory } from "@/lib/utils/mime";
+import { rcloneServeUrl } from "@/lib/utils/path";
 import { formatBytes } from "@/lib/utils/filesize";
-import { format } from "date-fns";
 
 interface FilePreviewProps {
   file: RcloneFile;
@@ -12,72 +13,93 @@ interface FilePreviewProps {
   fullPath: string;
 }
 
-/**
- * Inline preview using rclone's `[remote]/[path]` HTTP serve. We construct
- * a URL with basic-auth credentials so the browser can load images directly.
- */
+const TEXT_PREVIEW_BYTES = 100_000;
+
+async function readTextPrefix(response: Response): Promise<string> {
+  if (!response.body) return (await response.text()).slice(0, TEXT_PREVIEW_BYTES);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let text = "";
+  try {
+    while (bytes < TEXT_PREVIEW_BYTES) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const remaining = TEXT_PREVIEW_BYTES - bytes;
+      const chunk = value.subarray(0, remaining);
+      bytes += chunk.byteLength;
+      text += decoder.decode(chunk, { stream: bytes < TEXT_PREVIEW_BYTES });
+      if (chunk.byteLength < value.byteLength) break;
+    }
+    text += decoder.decode();
+    return text;
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+}
+
 export default function FilePreview({ file, provider, fullPath }: FilePreviewProps) {
   const [src, setSrc] = useState<string | null>(null);
   const [textContent, setTextContent] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const cat = fileCategory(file.Name, file.IsDir);
+  const [error, setError] = useState<string | null>(null);
+  const category = fileCategory(file.Name, file.IsDir);
   const auth = rcloneClient.getAuth();
 
   useEffect(() => {
-    if (!auth) return;
-    setLoading(true);
+    const controller = new AbortController();
+    let objectUrl: string | null = null;
     setSrc(null);
     setTextContent(null);
+    setError(null);
 
-    // rclone serves files at /[remote:]/[path]
-    const url = new URL(`/[${provider}:]/${fullPath}`, auth.url);
-    const fullUrl = url.toString();
-
-    if (cat === "image" || cat === "pdf") {
-      // Fetch as blob with auth header, then create object URL so <img>/<embed>
-      // doesn't hit CORS without auth headers.
-      void (async () => {
-        try {
-          const res = await fetch(fullUrl, {
-            headers: {
-              Authorization: `Basic ${btoa(`${auth.user}:${auth.password}`)}`,
-            },
-          });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const blob = await res.blob();
-          setSrc(URL.createObjectURL(blob));
-        } catch (e) {
-          console.warn("preview fetch failed:", e);
-        } finally {
-          setLoading(false);
-        }
-      })();
-    } else if (cat === "text" || cat === "code") {
-      void (async () => {
-        try {
-          const res = await fetch(fullUrl, {
-            headers: {
-              Authorization: `Basic ${btoa(`${auth.user}:${auth.password}`)}`,
-            },
-          });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const text = await res.text();
-          setTextContent(text.slice(0, 100_000)); // cap at 100KB
-        } catch (e) {
-          console.warn("preview fetch failed:", e);
-        } finally {
-          setLoading(false);
-        }
-      })();
-    } else {
+    if (!auth) {
       setLoading(false);
+      setError("rclone is not connected.");
+      return () => controller.abort();
     }
 
+    setLoading(true);
+    const url = rcloneServeUrl(auth.url, provider, fullPath);
+    const authorization = `Basic ${btoa(`${auth.user}:${auth.password}`)}`;
+
+    void (async () => {
+      try {
+        if (category === "image" || category === "pdf") {
+          const response = await fetch(url, {
+            headers: { Authorization: authorization },
+            signal: controller.signal,
+          });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          objectUrl = URL.createObjectURL(await response.blob());
+          if (!controller.signal.aborted) setSrc(objectUrl);
+        } else if (category === "text" || category === "code") {
+          const response = await fetch(url, {
+            headers: {
+              Authorization: authorization,
+              Range: `bytes=0-${TEXT_PREVIEW_BYTES - 1}`,
+            },
+            signal: controller.signal,
+          });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const text = await readTextPrefix(response);
+          if (!controller.signal.aborted) setTextContent(text);
+        }
+      } catch (reason) {
+        if (!controller.signal.aborted) {
+          console.warn("preview fetch failed:", reason);
+          setError(`Preview failed: ${String(reason)}`);
+        }
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    })();
+
     return () => {
-      if (src && src.startsWith("blob:")) URL.revokeObjectURL(src);
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [provider, fullPath, file.Name]);
+  }, [auth, category, fullPath, provider]);
 
   return (
     <div className="space-y-3">
@@ -92,11 +114,14 @@ export default function FilePreview({ file, provider, fullPath }: FilePreviewPro
       <div className="rounded-lg border border-border bg-muted/40 min-h-[200px] flex items-center justify-center overflow-hidden">
         {loading ? (
           <Skeleton className="h-64 w-full" />
-        ) : cat === "image" && src ? (
+        ) : error ? (
+          <p className="text-sm text-destructive p-8">{error}</p>
+        ) : category === "image" && src ? (
           <img src={src} alt={file.Name} className="max-h-[60vh] object-contain" />
-        ) : cat === "pdf" && src ? (
+        ) : category === "pdf" && src ? (
           <embed src={src} type="application/pdf" className="w-full h-[60vh]" />
-        ) : (cat === "text" || cat === "code") && textContent != null ? (
+        ) : (category === "text" || category === "code") &&
+          textContent != null ? (
           <pre className="w-full max-h-[60vh] overflow-auto p-4 text-xs font-mono whitespace-pre-wrap">
             {textContent}
           </pre>

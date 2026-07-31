@@ -57,6 +57,7 @@ function AppContent() {
       const dark = theme === "dark" || (theme === "system" && mql.matches);
       root.classList.toggle("dark", dark);
       root.classList.toggle("light", !dark);
+      root.style.colorScheme = dark ? "dark" : "light";
     };
     apply();
     if (theme === "system") {

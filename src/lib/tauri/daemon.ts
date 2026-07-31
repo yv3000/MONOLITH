@@ -71,19 +71,13 @@ export function uploadFile(
   return invoke("upload_file", { localPath, dstFs, dstRemote });
 }
 
-/**
- * Download a remote file into a local directory. Returns jobid.
- *
- * `dstName` (optional) overrides the saved file name — used by the save dialog
- * so the file lands with the name the user chose.
- */
+/** Download a remote file to the exact native save path. Returns jobid. */
 export function downloadFile(
   srcFs: string,
   srcRemote: string,
-  localDir: string,
-  dstName?: string,
+  localPath: string,
 ): Promise<number> {
-  return invoke("download_file", { srcFs, srcRemote, localDir, dstName });
+  return invoke("download_file", { srcFs, srcRemote, localPath });
 }
 
 /** Persist app settings (free-form JSON). */
