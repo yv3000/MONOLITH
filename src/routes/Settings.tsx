@@ -86,10 +86,16 @@ export default function Settings() {
         <h2 className="text-sm font-semibold">Appearance</h2>
         <div className="flex items-center justify-between">
           <span className="text-sm">Theme</span>
-          <div className="inline-flex rounded-md border border-border p-0.5">
+          <div
+            className="inline-flex rounded-md border border-border p-0.5"
+            role="group"
+            aria-label="Theme"
+          >
             {THEMES.map((t) => (
               <button
+                type="button"
                 key={t.id}
+                aria-pressed={settings.theme === t.id}
                 onClick={() => void settings.update({ theme: t.id })}
                 className={cn(
                   "px-3 py-1 text-xs rounded transition-colors",
@@ -158,8 +164,11 @@ export default function Settings() {
           <div className="rounded-md border border-border p-3 space-y-3 bg-muted/30">
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
-                <label className="text-xs text-muted-foreground">Rule name</label>
+                <label htmlFor="rule-name" className="text-xs text-muted-foreground">
+                  Rule name
+                </label>
                 <Input
+                  id="rule-name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g. Big videos to B2"
@@ -167,10 +176,14 @@ export default function Settings() {
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs text-muted-foreground">
+                <label
+                  htmlFor="rule-target"
+                  className="text-xs text-muted-foreground"
+                >
                   Target cloud
                 </label>
                 <select
+                  id="rule-target"
                   value={target}
                   onChange={(e) => setTarget(e.target.value)}
                   className={cn(inputCls, "w-full")}
@@ -183,8 +196,14 @@ export default function Settings() {
                 </select>
               </div>
               <div className="space-y-1">
-                <label className="text-xs text-muted-foreground">Condition</label>
+                <label
+                  htmlFor="rule-condition"
+                  className="text-xs text-muted-foreground"
+                >
+                  Condition
+                </label>
                 <select
+                  id="rule-condition"
                   value={condType}
                   onChange={(e) =>
                     setCondType(e.target.value as RuleConditionType)
@@ -199,8 +218,11 @@ export default function Settings() {
                 </select>
               </div>
               <div className="space-y-1">
-                <label className="text-xs text-muted-foreground">Value</label>
+                <label htmlFor="rule-value" className="text-xs text-muted-foreground">
+                  Value
+                </label>
                 <Input
+                  id="rule-value"
                   value={condValue}
                   onChange={(e) => setCondValue(e.target.value)}
                   type={
@@ -261,8 +283,8 @@ export default function Settings() {
                     type="checkbox"
                     checked={r.enabled}
                     onChange={() => void settings.toggleRule(r.id)}
+                    aria-label={`${r.enabled ? "Disable" : "Enable"} rule ${r.name}`}
                     className="h-4 w-4"
-                    title="Enable / disable rule"
                   />
                   <span
                     className={cn(
@@ -282,6 +304,7 @@ export default function Settings() {
                     size="icon"
                     variant="ghost"
                     className="h-6 w-6"
+                    aria-label={`Delete rule ${r.name}`}
                     onClick={() => void settings.removeRule(r.id)}
                   >
                     <Trash2 className="h-3 w-3" />

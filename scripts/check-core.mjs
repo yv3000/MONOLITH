@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fileRoute, rcloneServeUrl } from "../src/lib/utils/path.ts";
+import {
+  decodeRouteParam,
+  fileRoute,
+  rcloneServeUrl,
+} from "../src/lib/utils/path.ts";
+import { matchRoutes } from "react-router-dom";
+
 import { resolveIsMove } from "../src/stores/dragStore.ts";
 
 import {
@@ -14,7 +20,24 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 assert.equal(
   fileRoute("my drive", "folder/report #1?.txt"),
-  "/files/my%20drive/folder/report%20%231%3F.txt",
+  "/files/my%2520drive/folder/report%2520%25231%253F.txt",
+);
+const literalPercentRoute = fileRoute("remote%2Fname", "f%2Fg");
+assert.equal(
+  literalPercentRoute,
+  "/files/remote%25252Fname/f%25252Fg",
+);
+const matched = matchRoutes(
+  [{ path: "/files/:provider/*" }],
+  literalPercentRoute,
+)?.[0]?.params;
+assert.ok(matched);
+assert.deepEqual(
+  {
+    provider: decodeRouteParam(matched.provider ?? ""),
+    "*": decodeRouteParam(matched["*"] ?? ""),
+  },
+  { provider: "remote%2Fname", "*": "f%2Fg" },
 );
 assert.equal(
   rcloneServeUrl(
@@ -69,9 +92,11 @@ const textExtensions = new Set([
   ".css",
   ".html",
   ".json",
+  ".lock",
   ".md",
   ".mjs",
   ".rs",
+  ".svg",
   ".toml",
   ".ts",
   ".tsx",

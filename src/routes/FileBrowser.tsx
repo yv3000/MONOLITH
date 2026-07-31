@@ -11,11 +11,13 @@ import FileGrid from "@/components/file-browser/FileGrid";
 import EmptyState from "@/components/file-browser/EmptyState";
 import DropZone from "@/components/file-browser/DropZone";
 import { Skeleton } from "@/components/ui/skeleton";
+import { decodeRouteParam } from "@/lib/utils/path";
+
 
 export default function FileBrowser() {
   const params = useParams();
-  const provider = params.provider ?? "";
-  const path = (params["*"] as string | undefined) ?? "";
+  const provider = decodeRouteParam(params.provider ?? "");
+  const path = decodeRouteParam((params["*"] as string | undefined) ?? "");
   const files = useFileStore((state) => state.files);
   const loading = useFileStore((state) => state.loading);
   const error = useFileStore((state) => state.error);

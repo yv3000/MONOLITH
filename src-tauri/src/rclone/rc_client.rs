@@ -10,6 +10,15 @@ pub struct RcClient {
     client: reqwest::Client,
 }
 
+/// A successful config/create has no continuation state (or an empty one).
+fn config_creation_complete(response: &Value) -> bool {
+    match response.get("State").or_else(|| response.get("state")) {
+        None | Some(Value::Null) => true,
+        Some(Value::String(state)) => state.trim().is_empty(),
+        Some(_) => false,
+    }
+}
+
 impl RcClient {
     pub fn new(base_url: &str, user: &str, password: &str) -> Self {
         Self {
@@ -207,19 +216,32 @@ impl RcClient {
         provider_type: &str,
         parameters: Value,
     ) -> Result<Value> {
-        self.call(
-            "config/create",
-            serde_json::json!({
-                "name": name,
-                "type": provider_type,
-                "parameters": parameters,
-                "opt": {
-                    "nonInteractive": true,
-                    "obscure": true,
-                },
-            }),
-        )
-        .await
+        let response = self
+            .call(
+                "config/create",
+                serde_json::json!({
+                    "name": name,
+                    "type": provider_type,
+                    "parameters": parameters,
+                    "opt": {
+                        "obscure": true,
+                    },
+                }),
+            )
+            .await?;
+
+        if config_creation_complete(&response) {
+            return Ok(response);
+        }
+
+        if let Err(error) = self.config_delete(name).await {
+            return Err(anyhow!(
+                "rclone requires additional configuration, and MONOLITH could not remove the incomplete remote `{name}`: {error}. Remove it before retrying."
+            ));
+        }
+        Err(anyhow!(
+            "rclone requires additional configuration for this provider. MONOLITH removed the incomplete remote; configure it with the rclone CLI, then restart MONOLITH."
+        ))
     }
 
     pub async fn config_delete(&self, name: &str) -> Result<()> {
@@ -231,5 +253,22 @@ impl RcClient {
     pub async fn config_get(&self, name: &str) -> Result<Value> {
         self.call("config/get", serde_json::json!({ "name": name }))
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::config_creation_complete;
+    use serde_json::json;
+
+    #[test]
+    fn validates_config_creation_state() {
+        assert!(config_creation_complete(&json!({})));
+        assert!(config_creation_complete(&json!({ "State": "" })));
+        assert!(config_creation_complete(&json!({ "state": "  " })));
+        assert!(!config_creation_complete(
+            &json!({ "State": "choose-drive" })
+        ));
+        assert!(!config_creation_complete(&json!({ "State": 42 })));
     }
 }

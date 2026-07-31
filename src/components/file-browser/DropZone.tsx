@@ -31,14 +31,12 @@ export default function DropZone({ provider, path, children }: DropZoneProps) {
 
   useEffect(() => {
     const currentWindow = getCurrentWindow();
-    let scaleFactor = window.devicePixelRatio || 1;
-    void currentWindow.scaleFactor().then((value) => {
-      scaleFactor = value;
-    });
-
-    const inside = (position: { x: number; y: number }) => {
+    const inside = async (position: { x: number; y: number }) => {
       const bounds = zone.current?.getBoundingClientRect();
       if (!bounds) return false;
+      const scaleFactor = await currentWindow
+        .scaleFactor()
+        .catch(() => window.devicePixelRatio || 1);
       const x = position.x / scaleFactor;
       const y = position.y / scaleFactor;
       return x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
@@ -50,7 +48,7 @@ export default function DropZone({ provider, path, children }: DropZoneProps) {
         setOsOver(false);
         return;
       }
-      const isInside = inside(payload.position);
+      const isInside = await inside(payload.position);
       if (payload.type === "enter" || payload.type === "over") {
         setOsOver(isInside);
         return;

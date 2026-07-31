@@ -44,10 +44,30 @@ export function encodeCloudPath(path: string): string {
     .join("/");
 }
 
+/** React Router decodes and normalizes `%2F` to `/`; encode twice to preserve it. */
+function encodeRoutePath(path: string): string {
+  return path
+    .split("/")
+    .filter(Boolean)
+    .map((segment) => encodeURIComponent(encodeURIComponent(segment)))
+    .join("/");
+}
+
+
+/** Decode the one percent layer React Router intentionally leaves in app routes. */
+export function decodeRouteParam(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+
 /** Build a browser route for a provider and optional path. */
 export function fileRoute(provider: string, path = ""): string {
-  const encodedPath = encodeCloudPath(path);
-  return `/files/${encodeURIComponent(provider)}${encodedPath ? `/${encodedPath}` : ""}`;
+  const encodedPath = encodeRoutePath(path);
+  return `/files/${encodeURIComponent(encodeURIComponent(provider))}${encodedPath ? `/${encodedPath}` : ""}`;
 }
 
 /** Build an authenticated rclone `--rc-serve` URL (credentials stay in headers). */

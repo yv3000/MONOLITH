@@ -8,18 +8,26 @@ export default function TitleBar() {
 
   useEffect(() => {
     const window = getCurrentWindow();
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     void (async () => {
       try {
-        setIsMaximized(await window.isMaximized());
-        unlisten = await window.onResized(async () => {
-          setIsMaximized(await window.isMaximized());
+        const maximized = await window.isMaximized();
+        if (!disposed) setIsMaximized(maximized);
+        const dispose = await window.onResized(async () => {
+          const next = await window.isMaximized();
+          if (!disposed) setIsMaximized(next);
         });
+        if (disposed) dispose();
+        else unlisten = dispose;
       } catch {
         // Browser-only rendering has no Tauri window.
       }
     })();
-    return () => unlisten?.();
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, []);
 
   return (

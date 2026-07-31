@@ -33,6 +33,13 @@ impl RcloneRcState {
     }
 }
 
+/// Serialize complete start/stop transitions so process and auth state stay paired.
+static RCLONE_LIFECYCLE: OnceCell<tokio::sync::Mutex<()>> = OnceCell::new();
+
+fn lifecycle_lock() -> &'static tokio::sync::Mutex<()> {
+    RCLONE_LIFECYCLE.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
 /// Process handle for the spawned rclone daemon.
 static RCLONE_PROCESS: OnceCell<Mutex<Option<Child>>> = OnceCell::new();
 
@@ -129,6 +136,7 @@ fn prepare_private_file(path: &Path, truncate: bool) -> Result<()> {
 
 /// Start `rclone rcd` on a random loopback port with fresh per-session auth.
 pub async fn start_daemon(app: &AppHandle, config_path: &Path) -> Result<()> {
+    let _lifecycle = lifecycle_lock().lock().await;
     {
         let mut slot = process_slot().lock();
         if let Some(child) = slot.as_mut() {
@@ -285,6 +293,7 @@ fn terminate_process() -> Result<()> {
 
 /// Stop the daemon gracefully, then kill and reap it if needed.
 pub async fn stop_daemon(app: &AppHandle) -> Result<()> {
+    let _lifecycle = lifecycle_lock().lock().await;
     if let Some(auth) = app.state::<RcloneRcState>().get() {
         let _ = reqwest::Client::builder()
             .timeout(Duration::from_secs(1))

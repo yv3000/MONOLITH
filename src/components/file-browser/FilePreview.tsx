@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { format } from "date-fns";
 import { Skeleton } from "@/components/ui/skeleton";
-import rcloneClient from "@/lib/rclone/client";
+import { useRcloneStore } from "@/stores/rcloneStore";
 import type { RcloneFile } from "@/lib/rclone/types";
 import { fileCategory } from "@/lib/utils/mime";
 import { rcloneServeUrl } from "@/lib/utils/path";
@@ -44,7 +44,7 @@ export default function FilePreview({ file, provider, fullPath }: FilePreviewPro
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const category = fileCategory(file.Name, file.IsDir);
-  const auth = rcloneClient.getAuth();
+  const auth = useRcloneStore((state) => state.auth);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -77,7 +77,9 @@ export default function FilePreview({ file, provider, fullPath }: FilePreviewPro
           const response = await fetch(url, {
             headers: {
               Authorization: authorization,
-              Range: `bytes=0-${TEXT_PREVIEW_BYTES - 1}`,
+              ...(file.Size > 0
+                ? { Range: `bytes=0-${TEXT_PREVIEW_BYTES - 1}` }
+                : {}),
             },
             signal: controller.signal,
           });
@@ -99,7 +101,7 @@ export default function FilePreview({ file, provider, fullPath }: FilePreviewPro
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [auth, category, fullPath, provider]);
+  }, [auth, category, file.Size, fullPath, provider]);
 
   return (
     <div className="space-y-3">

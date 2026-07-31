@@ -17,6 +17,8 @@ interface SettingsState extends AppSettings {
 }
 
 let saveQueue: Promise<unknown> = Promise.resolve();
+let loadInFlight: Promise<Partial<AppSettings>> | null = null;
+let settingsRevision = 0;
 
 function snapshot(state: SettingsState): AppSettings {
   return {
@@ -35,9 +37,17 @@ export const useSettingsStore = create<SettingsState>()(
       hydrated: false,
 
       load: async () => {
+        const revision = settingsRevision;
         try {
-          const saved = await getSettings<Partial<AppSettings>>();
-          set({ ...DEFAULT_SETTINGS, ...saved, hydrated: true });
+          loadInFlight ??= getSettings<Partial<AppSettings>>().finally(() => {
+            loadInFlight = null;
+          });
+          const saved = await loadInFlight;
+          if (settingsRevision === revision) {
+            set({ ...DEFAULT_SETTINGS, ...saved, hydrated: true });
+          } else {
+            set({ hydrated: true });
+          }
         } catch (error) {
           console.warn("settings load failed, using local/default state:", error);
           set({ hydrated: true });
@@ -45,6 +55,7 @@ export const useSettingsStore = create<SettingsState>()(
       },
 
       update: async (patch) => {
+        settingsRevision += 1;
         set(patch);
         const settings = snapshot(get());
         saveQueue = saveQueue
@@ -80,6 +91,9 @@ export const useSettingsStore = create<SettingsState>()(
         });
       },
     }),
-    { name: "monolith-settings" },
+    {
+      name: "monolith-settings",
+      partialize: (state) => snapshot(state),
+    },
   ),
 );

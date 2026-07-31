@@ -124,6 +124,13 @@ export const useJobStore = create<JobState>((set, get) => ({
               bytes,
               totalBytes,
             );
+            if (
+              get().jobs.find((current) => current.id === job.id)?.status !==
+              "running"
+            ) {
+              return;
+            }
+
 
             get().updateJob(job.id, {
               status: status.finished

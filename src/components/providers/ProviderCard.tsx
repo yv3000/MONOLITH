@@ -44,10 +44,8 @@ export default function ProviderCard({
   if (variant === "compact") {
     return (
       <div
-        role="button"
-        tabIndex={0}
         className={cn(
-          "group flex items-center gap-2 rounded-md px-2 py-1.5 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "group flex items-center rounded-md transition-colors",
           active ? "bg-accent" : "hover:bg-accent/50",
         )}
         onDragOver={(event) => {
@@ -59,44 +57,34 @@ export default function ProviderCard({
           if (!event.dataTransfer.types.includes("application/x-monolith")) return;
           void onDrop({ provider: provider.id, path: "" }, event);
         }}
-        onClick={() => navigate(route)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            navigate(route);
-          }
-        }}
       >
-        <ProviderIcon icon={provider.icon} color={provider.color} size={20} />
-        <span className="flex-1 text-sm font-medium truncate">
-          {provider.displayName}
-        </span>
+        <button
+          className="min-w-0 flex flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={() => navigate(route)}
+        >
+          <ProviderIcon icon={provider.icon} color={provider.color} size={20} />
+          <span className="flex-1 text-sm font-medium truncate">
+            {provider.displayName}
+          </span>
+        </button>
         <DropdownMenu>
-          <DropdownMenuTrigger asChild onClick={(event) => event.stopPropagation()}>
+          <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
               size="icon"
-              className="h-6 w-6 opacity-0 group-hover:opacity-100 focus:opacity-100"
+              className="mr-1 h-6 w-6 opacity-0 group-hover:opacity-100 focus:opacity-100"
               aria-label={`Actions for ${provider.displayName}`}
             >
               <MoreVertical className="h-3 w-3" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem
-              onClick={(event) => {
-                event.stopPropagation();
-                void refreshAbout(provider.id);
-              }}
-            >
+            <DropdownMenuItem onClick={() => void refreshAbout(provider.id)}>
               <RefreshCw className="h-4 w-4" />
               Refresh
             </DropdownMenuItem>
             <DropdownMenuItem
-              onClick={(event) => {
-                event.stopPropagation();
-                openModal("removeProvider", { id: provider.id });
-              }}
+              onClick={() => openModal("removeProvider", { id: provider.id })}
               className="text-destructive focus:text-destructive"
             >
               <Trash2 className="h-4 w-4" />

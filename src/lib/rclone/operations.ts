@@ -123,6 +123,7 @@ export async function moveEntry(
     srcFs: fsPath(srcFs, srcRemote),
     dstFs: fsPath(dstFs, dstRemote),
     createEmptySrcDirs: true,
+    deleteEmptySrcDirs: true,
     _async: true,
   });
   return response.jobid;

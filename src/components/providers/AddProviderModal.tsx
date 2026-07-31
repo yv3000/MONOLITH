@@ -224,8 +224,11 @@ export default function AddProviderModal({ children }: AddProviderModalProps) {
         {step === "configure" && selected && (
           <div className="space-y-4 pt-2">
             <div className="space-y-1">
-              <label className="text-sm font-medium">Remote name</label>
+              <label htmlFor="provider-remote-name" className="text-sm font-medium">
+                Remote name
+              </label>
               <Input
+                id="provider-remote-name"
                 value={remoteName}
                 onChange={(event) =>
                   setRemoteName(
@@ -243,8 +246,14 @@ export default function AddProviderModal({ children }: AddProviderModalProps) {
               <div className="space-y-3 max-h-[40vh] overflow-y-auto pr-1">
                 {fields.map((field) => (
                   <div key={field.name} className="space-y-1">
-                    <label className="text-sm font-medium">{field.label}</label>
+                    <label
+                      htmlFor={`provider-${field.name}`}
+                      className="text-sm font-medium"
+                    >
+                      {field.label}
+                    </label>
                     <Input
+                      id={`provider-${field.name}`}
                       type={field.type ?? "text"}
                       value={keyValues[field.name] ?? ""}
                       onChange={(event) =>

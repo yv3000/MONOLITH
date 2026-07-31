@@ -103,12 +103,14 @@ export default function MoveCopyModal({ mode }: MoveCopyModalProps) {
         </DialogHeader>
 
         <div className="space-y-4">
-          <div className="space-y-1">
-            <label className="text-sm font-medium">Destination cloud</label>
+          <fieldset className="space-y-1">
+            <legend className="text-sm font-medium">Destination cloud</legend>
             <div className="grid grid-cols-2 gap-2 max-h-60 overflow-y-auto">
               {providers.map((provider) => (
                 <button
+                  type="button"
                   key={provider.id}
+                  aria-pressed={target === provider.id}
                   onClick={() => setTarget(provider.id)}
                   className={cn(
                     "flex items-center gap-2 p-2 rounded-md border transition-colors text-left",
@@ -128,11 +130,14 @@ export default function MoveCopyModal({ mode }: MoveCopyModalProps) {
                 </button>
               ))}
             </div>
-          </div>
+          </fieldset>
 
           <div className="space-y-1">
-            <label className="text-sm font-medium">Destination path</label>
+            <label htmlFor="move-copy-destination" className="text-sm font-medium">
+              Destination path
+            </label>
             <Input
+              id="move-copy-destination"
               value={destPath}
               onChange={(event) => setDestPath(event.target.value)}
               placeholder="/ (root)"

@@ -137,7 +137,7 @@ cargo test
 cargo clippy --all-targets --all-features -- -D warnings
 ```
 
-`npm run check` is dependency-free and guards the MONOLITH namespace, drag MIME contract, route/preview encoding, theme persistence key, and drag action semantics.
+`npm run check` is test-framework-free and guards the MONOLITH namespace, drag MIME contract, route/preview encoding, theme persistence key, and drag action semantics.
 
 ## Production builds
 
@@ -148,7 +148,7 @@ npm run tauri:build
 To compile the optimized executable without installers:
 
 ```bash
-npm run tauri build -- --no-bundle
+npm run tauri -- build --no-bundle
 ```
 
 Expected bundle locations include:

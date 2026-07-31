@@ -57,6 +57,7 @@ export default function DeleteConfirmModal() {
       }
       closeModal();
     } catch (error) {
+      closeModal();
       toast({
         variant: "destructive",
         title: "Delete failed",
