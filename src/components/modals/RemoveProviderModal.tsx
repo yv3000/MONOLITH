@@ -24,6 +24,7 @@ export default function RemoveProviderModal() {
   const closeModal = useUIStore((s) => s.closeModal);
   const fetchProviders = useProviderStore((s) => s.fetchProviders);
   const removeProviderLocal = useProviderStore((s) => s.removeProviderLocal);
+  const providers = useProviderStore((s) => s.providers);
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
 
@@ -36,10 +37,17 @@ export default function RemoveProviderModal() {
     );
   }
 
+  const target = providers.find((p) => p.id === payload.id);
+  const dependents = providers
+    .filter((p) => p.upstreams?.includes(payload.id))
+    .map((p) => p.id);
+
   const submit = async () => {
     setBusy(true);
     try {
       await rmProvider(payload.id);
+      // A combined cloud owns a hidden union pool; the upstream accounts stay.
+      if (target?.pool) await rmProvider(target.pool);
       removeProviderLocal(payload.id);
       await fetchProviders();
       toast({ title: "Cloud disconnected" });
@@ -67,6 +75,12 @@ export default function RemoveProviderModal() {
             This removes the connection from MONOLITH. Your files in{" "}
             <strong>{payload.id}</strong> are not deleted.
           </DialogDescription>
+          {dependents.length > 0 && (
+            <p role="alert" className="text-sm text-destructive">
+              {dependents.join(", ")} combine this cloud and will stop working
+              if you disconnect it.
+            </p>
+          )}
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" onClick={closeModal} disabled={busy}>

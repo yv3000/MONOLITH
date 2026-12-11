@@ -12,8 +12,10 @@ import { matchRoutes } from "react-router-dom";
 import { resolveIsMove } from "../src/stores/dragStore.ts";
 
 import {
-  providerTypeFromConfig,
+  parseUnionUpstreams,
+  sanitizeRemoteName,
   transferProgress,
+  uniqueRemoteName,
 } from "../src/lib/rclone/types.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -50,14 +52,18 @@ assert.equal(
 assert.equal(resolveIsMove(true, false), true);
 assert.equal(resolveIsMove(true, true), false);
 assert.equal(resolveIsMove(false, false), false);
-assert.equal(
-  providerTypeFromConfig({ type: "s3", provider: "Cloudflare" }),
-  "r2",
-);
-assert.equal(
-  providerTypeFromConfig({ type: "google cloud storage" }),
-  "googlecloudstorage",
-);
+assert.equal(sanitizeRemoteName("My.Drive: 2"), "mydrive-2");
+assert.equal(sanitizeRemoteName("x/y'z_1"), "xyz_1");
+assert.equal(sanitizeRemoteName("drive-2"), "drive-2");
+assert.equal(uniqueRemoteName("drive", []), "drive");
+assert.equal(uniqueRemoteName("drive", ["drive"]), "drive-2");
+assert.equal(uniqueRemoteName("drive", ["drive", "drive-2"]), "drive-3");
+assert.deepEqual(parseUnionUpstreams("gdrive: dropbox:"), ["gdrive", "dropbox"]);
+assert.deepEqual(parseUnionUpstreams("a:ro  b:dir:nc c::writeback"), ["a", "b", "c"]);
+assert.deepEqual(parseUnionUpstreams(undefined), []);
+// Round trip: the upstreams string AddProviderModal writes is what the delete warning reads.
+const names = ["drive", "drive-2", "my_box"];
+assert.deepEqual(parseUnionUpstreams(names.map((n) => `${n}:`).join(" ")), names);
 assert.equal(transferProgress(false, 0, 0), -1);
 assert.equal(transferProgress(false, 25, 100), 25);
 assert.equal(transferProgress(true, 25, 100), 100);

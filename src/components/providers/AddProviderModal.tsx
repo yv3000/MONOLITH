@@ -14,7 +14,13 @@ import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/components/ui/use-toast";
 import { useProviderStore, PROVIDER_META } from "@/stores/providerStore";
 import { providerColor } from "@/lib/utils/colors";
-import { addProviderKeys, addProviderOAuth } from "@/lib/tauri/daemon";
+import {
+  addProviderKeys,
+  addProviderOAuth,
+  removeProvider,
+} from "@/lib/tauri/daemon";
+import { listRemotes } from "@/lib/rclone/operations";
+import { sanitizeRemoteName, uniqueRemoteName } from "@/lib/rclone/types";
 import ProviderIcon from "./ProviderIcon";
 
 const PROVIDERS_LIST = [
@@ -23,15 +29,8 @@ const PROVIDERS_LIST = [
   "onedrive",
   "box",
   "pcloud",
-  "s3",
-  "b2",
-  "r2",
-  "azureblob",
-  "googlecloudstorage",
   "mega",
-  "sftp",
-  "ftp",
-  "webdav",
+  "yandex",
 ] as const;
 
 type AuthMethod = "oauth" | "keys" | "password" | "url";
@@ -44,50 +43,8 @@ const KEY_FIELDS: Record<
   string,
   Array<{ name: string; label: string; type?: "text" | "password" }>
 > = {
-  s3: [
-    { name: "provider", label: "Provider (e.g. AWS, Wasabi)" },
-    { name: "access_key_id", label: "Access Key ID" },
-    { name: "secret_access_key", label: "Secret Access Key", type: "password" },
-    { name: "region", label: "Region (e.g. us-east-1)" },
-    { name: "endpoint", label: "Custom endpoint (optional)" },
-  ],
-  b2: [
-    { name: "account", label: "Application Key ID" },
-    { name: "key", label: "Application Key", type: "password" },
-  ],
-  r2: [
-    { name: "access_key_id", label: "Access Key ID" },
-    { name: "secret_access_key", label: "Secret Access Key", type: "password" },
-    { name: "endpoint", label: "Endpoint (account-id.r2.cloudflarestorage.com)" },
-  ],
-  azureblob: [
-    { name: "account", label: "Storage Account Name" },
-    { name: "key", label: "Storage Account Key", type: "password" },
-  ],
-  googlecloudstorage: [
-    { name: "project_number", label: "Project Number" },
-    { name: "service_account_file", label: "Service Account JSON path" },
-  ],
   mega: [
     { name: "user", label: "Email" },
-    { name: "pass", label: "Password", type: "password" },
-  ],
-  sftp: [
-    { name: "host", label: "Hostname" },
-    { name: "user", label: "Username" },
-    { name: "port", label: "Port (default 22)" },
-    { name: "pass", label: "Password (or use key_file)", type: "password" },
-  ],
-  ftp: [
-    { name: "host", label: "Hostname" },
-    { name: "user", label: "Username" },
-    { name: "pass", label: "Password", type: "password" },
-    { name: "port", label: "Port (default 21)" },
-  ],
-  webdav: [
-    { name: "url", label: "URL" },
-    { name: "vendor", label: "Vendor (nextcloud, owncloud, sharepoint, other)" },
-    { name: "user", label: "Username" },
     { name: "pass", label: "Password", type: "password" },
   ],
 };
@@ -100,7 +57,17 @@ export default function AddProviderModal({ children }: AddProviderModalProps) {
   const [keyValues, setKeyValues] = useState<Record<string, string>>({});
   const [connecting, setConnecting] = useState(false);
   const [oauthCancelHelp, setOauthCancelHelp] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
   const fetchProviders = useProviderStore((state) => state.fetchProviders);
+  const providers = useProviderStore((state) => state.providers);
+  const taken = providers.flatMap((p) => (p.pool ? [p.id, p.pool] : [p.id]));
+  const combinable = providers.filter(
+    (p) =>
+      p.type !== "union" &&
+      p.type !== "chunker" &&
+      sanitizeRemoteName(p.id) === p.id,
+  );
+  const isCombine = selected === "chunker";
   const { toast } = useToast();
   const meta = selected ? PROVIDER_META[selected] : undefined;
   const isOauth = meta?.auth === "oauth";
@@ -112,6 +79,7 @@ export default function AddProviderModal({ children }: AddProviderModalProps) {
     setKeyValues({});
     setConnecting(false);
     setOauthCancelHelp(false);
+    setPicked([]);
   };
 
   const close = () => {
@@ -134,7 +102,33 @@ export default function AddProviderModal({ children }: AddProviderModalProps) {
     setOauthCancelHelp(false);
     try {
       const auth: AuthMethod = meta?.auth ?? "keys";
-      if (auth === "oauth") {
+      const name = remoteName.trim();
+      if (isCombine) {
+        const pool = `${name}-pool`;
+        if (picked.length < 2) throw new Error("Pick at least two clouds to combine.");
+        const all = await listRemotes();
+        const clash = [name, pool].find((n) => all.includes(n));
+        if (clash) {
+          throw new Error(
+            `A cloud named \`${clash}\` already exists. Choose a different name.`,
+          );
+        }
+        // Union spreads new files onto the account with most free space (mfs);
+        // chunker splits big files into 1G parts so no single account limits file size.
+        await addProviderKeys("union", pool, {
+          upstreams: picked.map((r) => `${r}:`).join(" "),
+          create_policy: "mfs",
+        });
+        try {
+          await addProviderKeys("chunker", name, {
+            remote: `${pool}:`,
+            chunk_size: "1G",
+          });
+        } catch (error) {
+          await removeProvider(pool).catch(() => {});
+          throw error;
+        }
+      } else if (auth === "oauth") {
         await addProviderOAuth(selected, remoteName.trim());
       } else {
         const parameters = Object.fromEntries(
@@ -183,9 +177,11 @@ export default function AddProviderModal({ children }: AddProviderModalProps) {
           </DialogTitle>
           {step === "configure" && (
             <DialogDescription>
-              {isOauth
-                ? "Your browser will open to authorize. Tokens stay in your local rclone.conf."
-                : "Enter your credentials. They stay in your local rclone.conf."}
+              {isCombine
+                ? "Pool two or more clouds into one. Big files are split into 1 GB parts and spread across the accounts with the most free space."
+                : isOauth
+                  ? "Your browser will open to authorize. Tokens stay in your local rclone.conf."
+                  : "Enter your credentials. They stay in your local rclone.conf."}
             </DialogDescription>
           )}
         </DialogHeader>
@@ -199,7 +195,7 @@ export default function AddProviderModal({ children }: AddProviderModalProps) {
                   key={type}
                   onClick={() => {
                     setSelected(type);
-                    setRemoteName(type);
+                    setRemoteName(uniqueRemoteName(type, taken));
                     setStep("configure");
                   }}
                   className="flex flex-col items-center gap-2 p-3 rounded-lg border border-border hover:bg-accent transition-colors"
@@ -218,6 +214,23 @@ export default function AddProviderModal({ children }: AddProviderModalProps) {
                 </button>
               );
             })}
+            <Button
+              variant="outline"
+              className="col-span-3"
+              disabled={combinable.length < 2}
+              title={
+                combinable.length < 2
+                  ? "Connect at least two clouds first"
+                  : undefined
+              }
+              onClick={() => {
+                setSelected("chunker");
+                setRemoteName(uniqueRemoteName("combined", taken));
+                setStep("configure");
+              }}
+            >
+              Combine clouds
+            </Button>
           </div>
         )}
 
@@ -231,14 +244,12 @@ export default function AddProviderModal({ children }: AddProviderModalProps) {
                 id="provider-remote-name"
                 value={remoteName}
                 onChange={(event) =>
-                  setRemoteName(
-                    event.target.value.replace(/\s+/g, "-").toLowerCase(),
-                  )
+                  setRemoteName(sanitizeRemoteName(event.target.value))
                 }
                 placeholder="e.g. my-google-drive"
               />
               <p className="text-xs text-muted-foreground">
-                Lowercase letters, numbers, hyphens
+                Lowercase letters, numbers, hyphens, underscores
               </p>
             </div>
 
@@ -269,6 +280,28 @@ export default function AddProviderModal({ children }: AddProviderModalProps) {
               </div>
             )}
 
+            {isCombine && (
+              <fieldset className="space-y-2 max-h-[40vh] overflow-y-auto pr-1">
+                <legend className="text-sm font-medium">Clouds to combine</legend>
+                {combinable.map((p) => (
+                  <label key={p.id} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={picked.includes(p.id)}
+                      onChange={(event) =>
+                        setPicked((list) =>
+                          event.target.checked
+                            ? [...list, p.id]
+                            : list.filter((id) => id !== p.id),
+                        )
+                      }
+                    />
+                    {p.displayName}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+
             {oauthCancelHelp && (
               <p className="rounded-md border border-border bg-muted/50 p-2 text-xs text-muted-foreground" role="status">
                 Close the browser authorization window. This attempt times out
@@ -291,7 +324,9 @@ export default function AddProviderModal({ children }: AddProviderModalProps) {
               </Button>
               <Button
                 onClick={handleConnect}
-                disabled={connecting || !remoteName.trim()}
+                disabled={
+                  connecting || !remoteName.trim() || (isCombine && picked.length < 2)
+                }
                 className="flex-1"
               >
                 {connecting ? (

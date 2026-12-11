@@ -171,7 +171,7 @@ export default function Settings() {
                   id="rule-name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Big videos to B2"
+                  placeholder="e.g. Big videos to pCloud"
                   className="h-9"
                 />
               </div>

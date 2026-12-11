@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { getAbout, getRemoteConfig, listRemotes } from "@/lib/rclone/operations";
 import { providerColor } from "@/lib/utils/colors";
-import { providerTypeFromConfig } from "@/lib/rclone/types";
+import { parseUnionUpstreams } from "@/lib/rclone/types";
 import type { CloudProvider } from "@/types/provider";
 
 export const PROVIDER_META: Record<
@@ -12,21 +12,12 @@ export const PROVIDER_META: Record<
   drive: { name: "Google Drive", icon: "cloud", auth: "oauth" },
   dropbox: { name: "Dropbox", icon: "package", auth: "oauth" },
   onedrive: { name: "OneDrive", icon: "cloud-snow", auth: "oauth" },
-  s3: { name: "Amazon S3", icon: "database", auth: "keys" },
-  b2: { name: "Backblaze B2", icon: "database", auth: "keys" },
   box: { name: "Box", icon: "box", auth: "oauth" },
   mega: { name: "MEGA", icon: "lock", auth: "password" },
   pcloud: { name: "pCloud", icon: "cloud", auth: "oauth" },
-  ftp: { name: "FTP Server", icon: "server", auth: "password" },
-  sftp: { name: "SFTP Server", icon: "terminal", auth: "password" },
-  webdav: { name: "WebDAV", icon: "globe", auth: "url" },
-  r2: { name: "Cloudflare R2", icon: "cloud", auth: "keys" },
-  azureblob: { name: "Azure Blob", icon: "cloud", auth: "keys" },
-  googlecloudstorage: {
-    name: "Google Cloud Storage",
-    icon: "cloud",
-    auth: "keys",
-  },
+  yandex: { name: "Yandex Disk", icon: "cloud", auth: "oauth" },
+  chunker: { name: "Combined clouds", icon: "hard-drive", auth: "keys" },
+  union: { name: "Cloud pool", icon: "database", auth: "keys" },
 };
 
 interface ProviderState {
@@ -52,21 +43,33 @@ export const useProviderStore = create<ProviderState>()(
         try {
           const remotes = await listRemotes();
           const existing = get().providers;
-          const providers = await Promise.all(
-            remotes.map(async (remote): Promise<CloudProvider> => {
+          const configs = await Promise.all(
+            remotes.map((remote) => getRemoteConfig(remote).catch(() => null)),
+          );
+          const byName = Object.fromEntries(
+            remotes.map((remote, index) => [remote, configs[index]]),
+          );
+          // A combined cloud is a chunker over a union "pool"; the pool stays hidden.
+          const poolOf = (remote: string) => {
+            const target = parseUnionUpstreams(byName[remote]?.remote)[0];
+            return byName[remote]?.type === "chunker" &&
+              byName[target]?.type === "union"
+              ? target
+              : undefined;
+          };
+          const hidden = new Set(remotes.map(poolOf));
+          const providers = remotes
+            .filter((remote) => !hidden.has(remote))
+            .map((remote): CloudProvider => {
               const previous = existing.find((provider) => provider.id === remote);
-              let type = previous?.type ?? remote;
-              try {
-                const config = await getRemoteConfig(remote);
-                type = providerTypeFromConfig(config) || type;
-              } catch {
-                type =
-                  previous?.type ??
-                  Object.keys(PROVIDER_META).find((candidate) =>
-                    remote.includes(candidate),
-                  ) ??
-                  remote;
-              }
+              const pool = poolOf(remote);
+              const type =
+                byName[remote]?.type ||
+                previous?.type ||
+                Object.keys(PROVIDER_META).find((candidate) =>
+                  remote.includes(candidate),
+                ) ||
+                remote;
               const meta = PROVIDER_META[type] ?? {
                 name: remote,
                 icon: "cloud",
@@ -80,9 +83,13 @@ export const useProviderStore = create<ProviderState>()(
                 icon: meta.icon,
                 about: previous?.about,
                 lastFetched: previous?.lastFetched,
+                pool,
+                upstreams:
+                  type === "union" || type === "chunker"
+                    ? parseUnionUpstreams(byName[pool ?? remote]?.upstreams)
+                    : undefined,
               };
-            }),
-          );
+            });
           set({ providers, loading: false });
         } catch (error) {
           set({ error: String(error), loading: false });

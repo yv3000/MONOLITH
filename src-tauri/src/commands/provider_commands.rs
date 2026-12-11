@@ -12,10 +12,22 @@ fn get_client(app: &AppHandle) -> Result<RcClient, String> {
     Ok(RcClient::new(&auth.url, &auth.user, &auth.password))
 }
 
-async fn ensure_remote_available(client: &RcClient, remote_name: &str) -> Result<(), String> {
-    if remote_name.trim().is_empty() {
-        return Err("remote name cannot be empty".to_string());
+/// Remote names are a trust boundary: rclone treats `:` `/` etc. as path syntax.
+fn validate_remote_name(name: &str) -> Result<(), String> {
+    if !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_'))
+    {
+        return Ok(());
     }
+    Err(format!(
+        "Remote name `{name}` may only contain a-z, 0-9, - and _."
+    ))
+}
+
+async fn ensure_remote_available(client: &RcClient, remote_name: &str) -> Result<(), String> {
+    validate_remote_name(remote_name)?;
     let remotes = client.list_remotes().await.map_err(|e| e.to_string())?;
     if remotes.iter().any(|remote| remote == remote_name) {
         return Err(format!(
@@ -23,27 +35,6 @@ async fn ensure_remote_available(client: &RcClient, remote_name: &str) -> Result
         ));
     }
     Ok(())
-}
-
-/// Map first-class UI names to rclone's registered backend names/defaults.
-fn normalize_key_provider(
-    provider_type: &str,
-    mut parameters: Value,
-) -> Result<(String, Value), String> {
-    let values = parameters
-        .as_object_mut()
-        .ok_or_else(|| "provider parameters must be an object".to_string())?;
-    match provider_type {
-        "r2" => {
-            values.insert("provider".to_string(), json!("Cloudflare"));
-            values
-                .entry("region".to_string())
-                .or_insert_with(|| json!("auto"));
-            Ok(("s3".to_string(), parameters))
-        }
-        "googlecloudstorage" => Ok(("google cloud storage".to_string(), parameters)),
-        _ => Ok((provider_type.to_string(), parameters)),
-    }
 }
 
 #[tauri::command]
@@ -161,17 +152,18 @@ pub async fn add_provider_keys(
 ) -> Result<Value, String> {
     let client = get_client(&app)?;
     ensure_remote_available(&client, &remote_name).await?;
-    let (backend, parameters) = normalize_key_provider(&provider_type, parameters)?;
+    if !parameters.is_object() {
+        return Err("provider parameters must be an object".to_string());
+    }
     client
-        .config_create(&remote_name, &backend, parameters)
+        .config_create(&remote_name, &provider_type, parameters)
         .await
         .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_key_provider, parse_authorize_token};
-    use serde_json::json;
+    use super::{parse_authorize_token, validate_remote_name};
 
     #[test]
     fn parses_authorize_output_variants() {
@@ -188,15 +180,12 @@ mod tests {
     }
 
     #[test]
-    fn maps_logical_r2_and_gcs_types() {
-        let (r2_type, r2) =
-            normalize_key_provider("r2", json!({ "endpoint": "example" })).expect("normalize r2");
-        assert_eq!(r2_type, "s3");
-        assert_eq!(r2["provider"], "Cloudflare");
-        assert_eq!(r2["region"], "auto");
-
-        let (gcs_type, _) =
-            normalize_key_provider("googlecloudstorage", json!({})).expect("normalize gcs");
-        assert_eq!(gcs_type, "google cloud storage");
+    fn validates_remote_names() {
+        for ok in ["drive", "drive-2", "my_box", "combined-pool"] {
+            assert!(validate_remote_name(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", " ", "Drive", "a:b", "a/b", "a.b", "a b", "'x", "é"] {
+            assert!(validate_remote_name(bad).is_err(), "{bad}");
+        }
     }
 }

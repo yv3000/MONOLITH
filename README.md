@@ -8,7 +8,8 @@ MONOLITH wraps [`rclone`](https://rclone.org) (MIT) with a Tauri v2 + React 19 G
 
 - Bundled rclone binary and an automatically managed local RC daemon
 - Random loopback port plus a fresh per-session password; no hard-coded port
-- First-class connection forms for Google Drive, Dropbox, OneDrive, Box, pCloud, S3, B2, Cloudflare R2, Azure Blob, Google Cloud Storage, MEGA, FTP, SFTP, and WebDAV
+- First-class connection for Google Drive, Dropbox, OneDrive, Box, pCloud, MEGA, and Yandex Disk
+- Combine two or more clouds into one pool (rclone union + chunker); large files are split into 1 GB chunks across the accounts with the most free space
 - Existing rclone remotes for other supported backends are discovered from `rclone.conf`
 - List and grid file browsing with virtualized large lists
 - Native file picker uploads and native save-dialog downloads
@@ -137,7 +138,7 @@ cargo test
 cargo clippy --all-targets --all-features -- -D warnings
 ```
 
-`npm run check` is test-framework-free and guards the MONOLITH namespace, drag MIME contract, route/preview encoding, theme persistence key, and drag action semantics.
+`npm run check` is test-framework-free and guards the MONOLITH namespace, drag MIME contract, route/preview encoding, theme persistence key, drag action semantics, and remote-name / combine-upstream helpers.
 
 ## Production builds
 

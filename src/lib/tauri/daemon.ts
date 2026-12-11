@@ -43,7 +43,7 @@ export function addProviderOAuth(
   return invoke("add_provider_oauth", { providerType, remoteName });
 }
 
-/** Add provider via API keys (S3/B2/R2/etc). */
+/** Add a provider from config parameters (MEGA, combined clouds). */
 export function addProviderKeys(
   providerType: string,
   remoteName: string,

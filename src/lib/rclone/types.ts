@@ -69,16 +69,21 @@ export interface JobListResponse {
 export type JobStatus = "running" | "success" | "failed" | "stopped";
 
 
-/** Convert rclone backend config into MONOLITH's first-class logical type. */
-export function providerTypeFromConfig(config: Record<string, string>): string {
-  if (config.type === "s3" && config.provider?.toLowerCase() === "cloudflare") {
-    return "r2";
-  }
-  if (config.type === "google cloud storage" || config.type === "gcs") {
-    return "googlecloudstorage";
-  }
-  return config.type;
+/** Reduce user input to a safe rclone remote name: [a-z0-9_-]. */
+export const sanitizeRemoteName = (text: string) =>
+  text.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9_-]/g, "");
+
+/** First free name in `base`, `base-2`, `base-3`, ... */
+export function uniqueRemoteName(base: string, existing: string[]): string {
+  let name = base;
+  for (let n = 2; existing.includes(name); n++) name = `${base}-${n}`;
+  return name;
 }
+
+/** Remote names from a union `upstreams` (or chunker `remote`) value. */
+// ponytail: ignores rclone's quoted upstreams containing spaces; MONOLITH never writes them.
+export const parseUnionUpstreams = (upstreams = "") =>
+  upstreams.split(/\s+/).map((u) => u.split(":")[0]).filter(Boolean);
 
 /** -1 means an unfinished job is still scanning and has no known total. */
 export function transferProgress(

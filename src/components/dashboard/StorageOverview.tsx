@@ -8,7 +8,8 @@ export default function StorageOverview() {
 
   const data = useMemo(() => {
     return providers
-      .filter((p) => p.about?.total != null && (p.about?.total ?? 0) > 0)
+      // Combined clouds re-report their accounts' space; skip them to avoid double counting.
+      .filter((p) => !p.upstreams && (p.about?.total ?? 0) > 0)
       .map((p) => ({
         name: p.displayName,
         value: effectiveUsed(p.about),
@@ -19,7 +20,7 @@ export default function StorageOverview() {
 
   const totalUsed = data.reduce((s, d) => s + d.value, 0);
   const totalCapacity = providers.reduce(
-    (s, p) => s + (p.about?.total ?? 0),
+    (s, p) => s + (p.upstreams ? 0 : (p.about?.total ?? 0)),
     0,
   );
 

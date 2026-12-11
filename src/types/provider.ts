@@ -5,7 +5,7 @@ export interface CloudProvider {
   id: string;
   /** display name shown in UI, defaults to `id` */
   displayName: string;
-  /** rclone backend type, e.g. `drive`, `dropbox`, `s3` */
+  /** rclone backend type, e.g. `drive`, `dropbox`, `mega` */
   type: string;
   /** Hex color for UI accents */
   color: string;
@@ -15,6 +15,10 @@ export interface CloudProvider {
   about?: AboutResponse;
   lastFetched?: number;
   error?: string;
+  /** Accounts a combined (chunker/union) remote stores its files on */
+  upstreams?: string[];
+  /** Hidden union remote behind a combined remote */
+  pool?: string;
 }
 
 export type { RcloneFile, AboutResponse };

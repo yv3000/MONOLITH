@@ -43,6 +43,6 @@
     },
     "category": "Productivity",
     "shortDescription": "Unified multi-cloud storage manager",
-    "longDescription": "MONOLITH is a desktop app that unifies all your cloud storage (Google Drive, Dropbox, OneDrive, S3, B2, and 65+ more) into one file manager, powered by rclone."
+    "longDescription": "MONOLITH is a desktop app that unifies your cloud storage (Google Drive, Dropbox, OneDrive, Box, pCloud, MEGA, Yandex Disk) into one file manager and can combine accounts into one pool, powered by rclone."
   }
 }

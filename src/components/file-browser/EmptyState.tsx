@@ -42,9 +42,9 @@ const POPULAR_CLOUDS = [
   "Google Drive",
   "Dropbox",
   "OneDrive",
-  "Amazon S3",
-  "Backblaze B2",
-  "Cloudflare R2",
+  "Box",
+  "pCloud",
+  "MEGA",
 ];
 
 /** FEATURE 6: first-run onboarding when no remotes are configured. */
